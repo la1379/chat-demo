@@ -173,6 +173,8 @@ export const zh = {
   fileCardPptxTitle: '演示文稿',
   fileCardDownload: '下载',
   fileCardGenerating: '正在生成…',
+  fileCardFailed: '这一版放不下，没能生成文件',
+  fileCardFailedHint: '上面写的是具体原因和减法建议。照着删掉一些内容或拆成两页，再点下载就行；也可以直接告诉我要改什么。',
   fileCardInvalid: '文件内容格式有误，已按原文显示',
   fileCardSheets: '{count} 个工作表',
   fileCardSlides: '{count} 页',

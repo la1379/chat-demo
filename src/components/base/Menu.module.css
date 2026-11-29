@@ -2,6 +2,17 @@
   display: inline-flex;
 }
 
+/*
+  菜单打开时，触发它的那个「更多」按钮必须一直可见。
+  会话条目里的 .action 平时是 display:none、只在 :hover 时出现，
+  而鼠标移到菜单上以后条目就不再 hover —— 锚点变成空矩形（0,0），
+  菜单于是飞到页面左上角（实测截图里它盖在标题上）。
+  这条规则让宿主元素在菜单打开期间保持可见。
+*/
+.anchor:has([aria-expanded='true']) {
+  display: inline-flex !important;
+}
+
 .menu {
   position: fixed;
   z-index: 900;

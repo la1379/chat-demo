@@ -101,10 +101,49 @@ const STYLE = {
   totalCurrency: 8,
   totalPercent: 9,
   totalDate: 10,
+  // 斑马纹：隔一行的浅底。追加在末尾，已有下标一个都不动
+  stripeText: 12,
+  stripeNumber: 13,
+  stripeCurrency: 14,
+  stripePercent: 15,
+  stripeDate: 16,
 } as const
 
-const styleFor = (type: Column['type'], isTotal: boolean): number => {
+/**
+ * 表格配色。
+ *
+ * 为什么不写死在 XML 里：她要的「美化」几乎总是「别那么花、商务一点」，
+ * 而这在表格上就是低饱和的深蓝表头 + 极浅的隔行底色。留成常量，
+ * 以后换主题只改这里。
+ *
+ * 数值取自 PPT 那边同一套 BUSINESS_TONE 的手感（深蓝 1F3864 系），
+ * 这样同一份材料里 PPT 与报表看起来是一套东西。
+ */
+export const SHEET_PALETTE = {
+  headerFill: 'FF1F3864',
+  headerText: 'FFFFFFFF',
+  stripeFill: 'FFF6F8FB',
+  totalFill: 'FFEDF1F7',
+  border: 'FFD8DEE6',
+  totalBorder: 'FF1F3864',
+} as const
+
+const styleFor = (type: Column['type'], isTotal: boolean, stripe = false): number => {
   const normalized = type ?? 'text'
+  if (stripe) {
+    switch (normalized) {
+      case 'number':
+        return STYLE.stripeNumber
+      case 'currency':
+        return STYLE.stripeCurrency
+      case 'percent':
+        return STYLE.stripePercent
+      case 'date':
+        return STYLE.stripeDate
+      default:
+        return STYLE.stripeText
+    }
+  }
   if (isTotal) {
     switch (normalized) {
       case 'number':
@@ -233,7 +272,8 @@ const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
       .map((column, index) => {
         const cell = toCell(row[index] ?? null, column)
         const ref = `${colLetter(index)}${r}`
-        const style = styleFor(column.type, false)
+        // 隔行浅底：行数多了不加这个，眼睛会串行
+        const style = styleFor(column.type, false, rowIndex % 2 === 1)
         if (cell.kind === 'number') {
           return `<c r="${ref}" s="${style}"><v>${cell.value}</v></c>`
         }
@@ -345,6 +385,12 @@ const buildStylesXml = (): string => {
     `<xf ${numFmt(14)} ${font(1)} fillId="3" ${border(2)} xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`,
     // 11 标题
     `<xf ${numFmt(0)} ${font(3)} fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`,
+    // 12-16 斑马纹：与 0/2/3/4/5 一一对应，只多一个浅底 fillId="4"
+    `<xf ${numFmt(0)} ${font(0)} fillId="4" ${border(1)} xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>`,
+    `<xf ${numFmt(4)} ${font(0)} fillId="4" ${border(1)} xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`,
+    `<xf ${numFmt(164)} ${font(0)} fillId="4" ${border(1)} xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`,
+    `<xf ${numFmt(10)} ${font(0)} fillId="4" ${border(1)} xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`,
+    `<xf ${numFmt(14)} ${font(0)} fillId="4" ${border(1)} xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`,
   ]
 
   return (
@@ -355,20 +401,21 @@ const buildStylesXml = (): string => {
     `<fonts count="4">` +
     `<font><sz val="11"/><color theme="1"/><name val="等线"/><charset val="134"/></font>` +
     `<font><b/><sz val="11"/><color theme="1"/><name val="等线"/><charset val="134"/></font>` +
-    `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="等线"/><charset val="134"/></font>` +
+    `<font><b/><sz val="11"/><color rgb="${SHEET_PALETTE.headerText}"/><name val="等线"/><charset val="134"/></font>` +
     `<font><b/><sz val="14"/><color theme="1"/><name val="等线"/><charset val="134"/></font>` +
     `</fonts>` +
-    // 两个必需的内置填充：none 与 gray125，第三个才是表头底色
-    `<fills count="4">` +
+    // 两个必需的内置填充：none 与 gray125，之后才是表头 / 合计 / 斑马纹底色
+    `<fills count="5">` +
     `<fill><patternFill patternType="none"/></fill>` +
     `<fill><patternFill patternType="gray125"/></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="FF44546A"/><bgColor indexed="64"/></patternFill></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="FFEDF1F7"/><bgColor indexed="64"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="${SHEET_PALETTE.headerFill}"/><bgColor indexed="64"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="${SHEET_PALETTE.totalFill}"/><bgColor indexed="64"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="${SHEET_PALETTE.stripeFill}"/><bgColor indexed="64"/></patternFill></fill>` +
     `</fills>` +
     `<borders count="3">` +
     `<border><left/><right/><top/><bottom/><diagonal/></border>` +
-    `<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>` +
-    `<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="medium"><color rgb="FF44546A"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>` +
+    `<border><left style="thin"><color rgb="${SHEET_PALETTE.border}"/></left><right style="thin"><color rgb="${SHEET_PALETTE.border}"/></right><top style="thin"><color rgb="${SHEET_PALETTE.border}"/></top><bottom style="thin"><color rgb="${SHEET_PALETTE.border}"/></bottom><diagonal/></border>` +
+    `<border><left style="thin"><color rgb="${SHEET_PALETTE.border}"/></left><right style="thin"><color rgb="${SHEET_PALETTE.border}"/></right><top style="medium"><color rgb="${SHEET_PALETTE.totalBorder}"/></top><bottom style="thin"><color rgb="${SHEET_PALETTE.border}"/></bottom><diagonal/></border>` +
     `</borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>` +

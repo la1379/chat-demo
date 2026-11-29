@@ -182,6 +182,8 @@ export const en = {
   fileCardPptxTitle: 'Presentation',
   fileCardDownload: 'Download',
   fileCardGenerating: 'Generating…',
+  fileCardFailed: 'This version does not fit',
+  fileCardFailedHint: 'The message above names the page and how much to trim. Remove some content or split the page, then download again.',
   fileCardInvalid: 'The file content was malformed, showing the raw text instead',
   fileCardSheets: '{count} sheets',
   fileCardSlides: '{count} slides',

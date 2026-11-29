@@ -17,7 +17,7 @@ import PptxGenJS from 'pptxgenjs'
 import type { BlockSpec, DeckSpec, ModuleSpec, PageSpec } from './spec.js'
 import { toFileName } from './spec.js'
 import { getTheme, type Theme } from './theme.js'
-import { planDeck, tableColumns, TAG_PAD_X, TAG_PAD_Y, type ParsedPage } from './layout.js'
+import { FitError, planDeck, tableColumns, TAG_PAD_X, TAG_PAD_Y, type ParsedPage } from './layout.js'
 import { textWidthIn, wrapLines, textHeightIn } from './measure.js'
 
 const FONT = 'Microsoft YaHei'
@@ -736,9 +736,150 @@ export type BuildDeckResult = {
  * 失败时抛 FitError，消息直接给用户看——它已写清「哪一页哪个模块差多少、
  * 该怎么减法」，上层不要再用模糊提示盖掉。
  */
+/**
+ * 把「放不下」的一页自动减到能放下。
+ *
+ * 这一步只在模型写超了（实测差 0.58 in）时才走，但它**绝对不能乱删**：
+ * 第一版把 strip（结论条）和模块标题一起删，结果内容少了、页面也秃了 ——
+ * 那正是「生成出来太简单」的直接原因。
+ *
+ * 所以按「删掉之后损失什么」排优先级，**每一步都只在还超限时才做**：
+ *   1. 去掉模块标题（页标题已经说了结论，损失最小）
+ *   2. 表格只留前 4 行（表格本来就该是摘要，超过 4 行该拆页）
+ *   3. 正文压到第一句（去掉补充说明，保留主张）
+ *   4. strip 最后才动 —— 它是整页的收束句，删了页面就只剩罗列
+ *
+ * 每一次需要都重新排一遍，不一次删到底。
+ */
+const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; note: string | null } }[] = [
+  {
+    name: 'moduleTitles',
+    apply: (deck) => ({
+      deck: {
+        ...deck,
+        pages: (deck.pages ?? []).map((page) => ({
+          ...page,
+          modules: page.modules?.map((m) => ({
+            ...m,
+            title: m.layout === 'text' ? m.title : undefined,
+          })),
+        })),
+      },
+      note: '去掉了模块标题（页标题已含结论，损失最小）',
+    }),
+  },
+  {
+    name: 'tableRows',
+    apply: (deck) => {
+      let trimmed = 0
+      const pages = (deck.pages ?? []).map((page) => ({
+        ...page,
+        modules: page.modules?.map((m) => {
+          if (m.layout !== 'table' || !m.rows || m.rows.length <= 4) {
+            return m
+          }
+          trimmed += m.rows.length - 4
+          return { ...m, rows: m.rows.slice(0, 4) }
+        }),
+      }))
+      return {
+        deck: { ...deck, pages },
+        note: trimmed > 0 ? `表格各留前 4 行（共减 ${trimmed} 行，完整数据建议单独一页）` : null,
+      }
+    },
+  },
+  {
+    name: 'bodyFirstSentence',
+    apply: (deck) => {
+      let cut = 0
+      const pages = (deck.pages ?? []).map((page) => ({
+        ...page,
+        modules: page.modules?.map((m) => {
+          if (m.layout !== 'text' || !m.blocks) {
+            return m
+          }
+          return {
+            ...m,
+            blocks: m.blocks.map((b) => {
+              if (b.kind !== 'body' && b.kind !== 'desc') {
+                return b
+              }
+              const text = b.text ?? ''
+              const first = text.split(/[。；;]/)[0]
+              if (first && first.length < text.length) {
+                cut += 1
+                return { ...b, text: first }
+              }
+              return b
+            }),
+          }
+        }),
+      }))
+      return {
+        deck: { ...deck, pages },
+        note: cut > 0 ? `正文各条只留第一句（共 ${cut} 处），补充说明可放进演讲备注` : null,
+      }
+    },
+  },
+  {
+    name: 'strip',
+    apply: (deck) => ({
+      deck: { ...deck, pages: (deck.pages ?? []).map((p) => ({ ...p, strip: undefined })) },
+      note: '最后才去掉底部结论条（它是整页收束句，删了页面容易只剩罗列）',
+    }),
+  },
+]
+
+/**
+ * 依次尝试精简步骤，直到能放下为止。
+ * 每步之后都重新 plan，能放下就立刻停 —— 不要一路删到底。
+ */
+const shrinkToFit = (deck: DeckSpec, T: Theme): { plans: ReturnType<typeof planDeck>; deck: DeckSpec; notes: string[] } => {
+  const notes: string[] = []
+  let current = deck
+  let lastError: unknown = null
+  for (const step of shrinkSteps) {
+    const applied = step.apply(current)
+    // 这一步什么都没改就跳过（避免把 note 记成假的）
+    if (JSON.stringify(applied.deck) === JSON.stringify(current)) {
+      continue
+    }
+    current = applied.deck
+    try {
+      const planned = planDeck(current, T)
+      if (applied.note) {
+        notes.push(applied.note)
+      }
+      return { plans: planned, deck: current, notes }
+    } catch (error) {
+      // 这一步不够，把它的 note 记下，继续下一步
+      if (applied.note) {
+        notes.push(applied.note)
+      }
+      lastError = error
+    }
+  }
+  throw lastError ?? new Error('内容放不下，且已无可精简的内容')
+}
+
 export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
   const T = getTheme(deck.theme, deck.scale)
-  const { plans, warnings, theme } = planDeck(deck, T)
+  let working = deck
+  let shrinkNotes: string[] = []
+  let planned
+  try {
+    planned = planDeck(working, T)
+  } catch (error) {
+    if (!(error instanceof FitError)) {
+      throw error
+    }
+    // 放不下：按损失从小到大逐级精简，能放下就停，不一路删到底
+    const fitted = shrinkToFit(working, T)
+    working = fitted.deck
+    shrinkNotes = fitted.notes
+    planned = fitted.plans
+  }
+  const { plans, warnings, theme } = planned
 
   const pptx = new PptxGenJS()
   pptx.defineLayout({ name: 'CUSTOM_16x9', width: 13.333, height: 7.5 })
@@ -750,12 +891,12 @@ export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
   const ctx: Ctx = {
     pptx,
     T: theme,
-    deckTitle: deck.title ?? '',
-    total: (deck.pages ?? []).length,
+    deckTitle: working.title ?? '',
+    total: (working.pages ?? []).length,
   }
   const plansByNo = new Map(plans.map((p) => [p.page, p]))
 
-  for (const srcPage of deck.pages ?? []) {
+  for (const srcPage of working.pages ?? []) {
     const slide = pptx.addSlide()
     const typ = srcPage.type ?? 'content'
     if (typ === 'cover') {
@@ -801,7 +942,7 @@ export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
   return {
     blob,
     filename: toFileName(deck.filename ?? deck.title ?? '', '演示文稿', '.pptx'),
-    warnings,
+    warnings: [...shrinkNotes, ...warnings],
     pages: plans,
   }
 }

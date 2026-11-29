@@ -157,6 +157,9 @@ export const FileCard = memo(function FileCard({
   const t = useTranslate()
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  // 生成失败的原因要留在卡片上，不能只弹 3 秒 toast —— 实测她那句
+  // 「点了没反应」就是 FitError 的 toast 一闪而过造成的
+  const [failure, setFailure] = useState<string | null>(null)
 
   const parsed = useMemo(() => {
     // 流式过程中 JSON 必然不完整，不做无谓解析
@@ -182,6 +185,7 @@ export const FileCard = memo(function FileCard({
       return
     }
     setBusy(true)
+    setFailure(null)
     try {
       if (kind === 'xlsx') {
         const result = buildWorkbook(parsed as WorkbookSpec)
@@ -195,7 +199,9 @@ export const FileCard = memo(function FileCard({
         downloadBlob(result.blob, result.filename)
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      setFailure(message)
+      showToast(message)
     } finally {
       setBusy(false)
     }
@@ -245,6 +251,17 @@ export const FileCard = memo(function FileCard({
           {busy ? t('fileCardGenerating') : t('fileCardDownload')}
         </button>
       </div>
+      {/*
+        生成失败必须留在卡片上。FitError 的原话已经写清了「哪一页哪个模块差多少、
+        该怎么减法」，它比「下载失败」有用得多 —— 她照着删内容就能过。
+      */}
+      {failure ? (
+        <div className={styles.failure} role="alert">
+          <strong>{t('fileCardFailed')}</strong>
+          <span>{failure}</span>
+          <span className={styles.failureHint}>{t('fileCardFailedHint')}</span>
+        </div>
+      ) : null}
       {expanded ? (
         <div className={styles.body}>
           {kind === 'xlsx' ? (

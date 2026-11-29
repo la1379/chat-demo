@@ -237,3 +237,26 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* 生成失败：常驻显示，不是一闪而过的 toast */
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-warning, #fff8e6);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.failure strong {
+  color: var(--dsw-alias-label-error, #b3261e);
+  font-weight: 600;
+}
+
+.failureHint {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
