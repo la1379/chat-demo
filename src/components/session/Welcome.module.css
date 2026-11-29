@@ -28,20 +28,28 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* 不需要模型的快捷入口：低调地放在输入框下方 */
-.shortcut {
+/* 三件她常做的事，横排在输入框下方。窄屏自动换行 */
+.entries {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.entry {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
-  padding: 6px 14px;
+  padding: 8px 16px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 100px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
+  line-height: 18px;
   cursor: pointer;
   transition:
     color 0.15s,
@@ -59,6 +67,18 @@
   &:focus-visible {
     outline: 2px solid var(--dsw-alias-button-primary-fill);
     outline-offset: 2px;
+  }
+}
+
+@media (max-width: 439px) {
+  .entries {
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .entry {
+    padding: 6px 12px;
+    font-size: 12px;
   }
 }
 

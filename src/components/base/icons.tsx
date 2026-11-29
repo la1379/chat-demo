@@ -67,6 +67,28 @@ export const IconDarkOutline16 = () => (
   </svg>
 )
 
+/** 一页纸：用于「做份 PPT」这类入口 */
+/** 信封：用于「写封邮件」入口 */
+export const IconMailOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2.4" y="3.9" width="11.2" height="8.2" rx="1.2" stroke="currentColor" strokeWidth="1.2" />
+    <path d="m3.2 5 4.3 3.2c.3.23.7.23 1 0L12.8 5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+  </svg>
+)
+
+export const IconDocOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M4.75 2h4.19c.2 0 .39.08.53.22l2.81 2.81c.14.14.22.33.22.53v8.69c0 .41-.34.75-.75.75h-7a.75.75 0 0 1-.75-.75V2.75c0-.41.34-.75.75-.75Z"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+    <path d="M8.75 2.4v3.35h3.35" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+    <path d="M5.9 9.1h4.2M5.9 11.2h2.8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+  </svg>
+)
+
 export const IconDataOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

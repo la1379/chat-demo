@@ -107,8 +107,12 @@ const SettingsContent = ({
             <>
               <ThemeSetting />
               <LocaleSetting />
-              <TtsVoiceSetting />
-              <LocationSetting />
+              {/*
+                朗读音色与位置对这位用户没有用处，收起来 —— 设置页上的每一项
+                都会让她犹豫「这个我是不是该改」。要恢复就把这两行放回来。
+                <TtsVoiceSetting />
+                <LocationSetting />
+              */}
             </>
           ) : (
             <>
@@ -217,6 +221,7 @@ const useHistoryDelete = () => {
   }
 }
 
+// 暂时不挂到界面（见上），保留实现以便随时恢复
 const LocationSetting = () => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
@@ -614,3 +619,7 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
     />
   )
 }
+
+// 暂时未挂到界面（设置页已隐藏这两项），保留实现以便随时恢复
+void LocationSetting
+void TtsVoiceSetting
