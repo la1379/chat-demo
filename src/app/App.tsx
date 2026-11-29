@@ -17,6 +17,8 @@ import { Welcome } from '../components/session/Welcome.js'
 import { ensureApiKey } from '../components/settings/settingsDialogState.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { RecolorDialog } from '../components/markdown/RecolorDialog.js'
+import { MemoryDialog } from '../components/memory/MemoryPanel.js'
+import { onMemoryCapture } from '../services/chat/memory.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
@@ -59,6 +61,28 @@ export const App = () => {
 
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
+  // 记忆不能静默失败：记下了要提示记了什么，没记要提示为什么没记
+  useEffect(
+    () =>
+      onMemoryCapture(({ rejected, added }) => {
+        if (rejected) {
+          showToast({
+            key:
+              rejected.reason === 'secret'
+                ? 'memoryRejectedSecret'
+                : rejected.reason === 'client'
+                  ? 'memoryRejectedClient'
+                  : rejected.reason === 'storage'
+                    ? 'memorySaveFailed'
+                    : 'memoryRejectedMoney',
+            type: 'error',
+          })
+        } else if (added[0]) {
+          showToast({ key: 'memoryRemembered', params: { value: added[0].value } })
+        }
+      }),
+    []
+  )
   useEffect(bindChatPersistence, [])
 
   // 搜索结果面板只属于当前会话
@@ -135,6 +159,7 @@ export const App = () => {
       </div>
       <SettingsDialog />
       <RecolorDialog />
+      <MemoryDialog />
       <Toast />
     </>
   )

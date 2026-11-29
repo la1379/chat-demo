@@ -121,6 +121,22 @@ export type Session = {
 /** 会话列表元数据；消息只在打开会话时加载。 */
 export type SessionSummary = Pick<Session, 'id' | 'title' | 'createdAt' | 'updatedAt'>
 
+/**
+ * 一条跨会话记忆。
+ *
+ * 为什么 key 和 value 分开：同一主题（例如「配色偏好」）只会保留最新一条，
+ * 靠 key 覆盖而不是不断追加 —— 否则说得越多、提示词越长、还互相矛盾。
+ * sourceSessionId 指向提炼出这条的那次会话，面板上要能点回去看原话。
+ */
+export type MemoryFact = {
+  id: string
+  key: string
+  value: string
+  sourceSessionId: string
+  updatedAt: number
+}
+
+
 /** 显式提取字段，避免将完整会话的消息带进列表。 */
 export const toSessionSummary = (session: SessionSummary): SessionSummary => ({
   id: session.id,

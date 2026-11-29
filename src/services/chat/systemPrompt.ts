@@ -124,4 +124,12 @@ const OFFICE_GUIDE = `
 - 已经把内容做成文件了，就不要再在正文里重复整张表
 `
 
-export const SYSTEM_PROMPT = `${IDENTITY}\n${OFFICE_GUIDE}`
+/**
+ * 拼系统提示词。
+ *
+ * factsBlock 是「她之前说过的」那一段（由 `memory.formatFacts` 生成，没有事实时为空串）。
+ * 它排在 OFFICE_GUIDE **之前**：后面那一大段是输出格式说明，模型对末尾更敏感；
+ * 她的个人偏好比格式细节更重要，放前面才不会被格式说明盖过去。
+ */
+export const buildSystemPrompt = (factsBlock = ''): string =>
+  `${IDENTITY}\n${factsBlock}${factsBlock ? '\n' : ''}${OFFICE_GUIDE}`

@@ -117,7 +117,7 @@
   user-select: none;
 }
 
-/* 底部入口有两项（改配色、设置），不再固定 64px 高度 */
+/* 底部入口有三项（改配色、记住的这些、设置），不固定高度 */
 .bottom {
   display: flex;
   flex-direction: column;

@@ -575,3 +575,15 @@ export const IconUnlockOutline14 = () => (
     <rect x="2.625" y="6.125" width="8.75" height="6.125" rx="1.4" stroke="currentColor" strokeWidth={1.2} />
   </svg>
 )
+
+/** 记忆：书签夹，与「设置」的齿轮、「改配色」的调色板区分开 */
+export const IconBookmarkOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M3.75 2.75h8.5v10.5L8 10.5l-4.25 2.75V2.75Z"
+      stroke="currentColor"
+      strokeWidth={1.2}
+      strokeLinejoin="round"
+    />
+  </svg>
+)

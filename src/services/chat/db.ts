@@ -1,8 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { toSessionSummary, type Session, type SessionSummary } from './types.js'
+import { toSessionSummary, type MemoryFact, type Session, type SessionSummary } from './types.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
-const DB_VERSION = 11
+const DB_VERSION = 12
 
 /** 文件原件按附件的本地 id 存储，所有引用同一 id 的消息共用一份；用于缩略图、打开查看，以及没有 serverId 时补传。 */
 export type StoredFile = {
@@ -29,6 +29,8 @@ interface ChatDB extends DBSchema {
    */
   sessionsStaging: { key: string; value: Session }
   filesStaging: { key: string; value: StoredFile }
+  /** 跨会话记忆：按 key 唯一，同主题覆盖靠 key 索引找已有那条 */
+  memories: { key: string; value: MemoryFact; indexes: { key: string } }
 }
 
 let dbPromise: Promise<IDBPDatabase<ChatDB>> | null = null
@@ -67,6 +69,13 @@ const getDB = () =>
         : db.createObjectStore('sessionSummaries', { keyPath: 'id' })
       if (!summaries.indexNames.contains('fileIds')) {
         summaries.createIndex('fileIds', 'fileIds', { multiEntry: true })
+      }
+      // 记忆不随「删除全部对话」清空：它是她明确要求记住的东西，删会话不等于忘掉事实。
+      const memories = db.objectStoreNames.contains('memories')
+        ? tx.objectStore('memories')
+        : db.createObjectStore('memories', { keyPath: 'id' })
+      if (!memories.indexNames.contains('key')) {
+        memories.createIndex('key', 'key')
       }
     },
   }).catch((error: unknown) => {
@@ -269,4 +278,47 @@ export const commitStaging = async (): Promise<SessionSummary[]> => {
 export const reportStorageError = (action: string) => (error: unknown) => {
   // eslint-disable-next-line no-console
   console.error(`[storage] ${action} failed`, error)
+}
+
+/** 按更新时间倒序；判断提示词与面板都按这个顺序展示 */
+export const loadMemories = async (): Promise<MemoryFact[]> =>
+  (await (await getDB()).getAll('memories')).sort((a, b) => b.updatedAt - a.updatedAt)
+
+/**
+ * 写入一条记忆，同 key 覆盖。
+ *
+ * 读和写在同一个事务里：两个会话几乎同时提炼出同一主题时，
+ * 分开做会各写一条，留下面板上两份互相矛盾的「配色偏好」。
+ */
+export const saveMemory = async (fact: MemoryFact): Promise<MemoryFact> => {
+  const tx = (await getDB()).transaction('memories', 'readwrite')
+  const store = tx.objectStore('memories')
+  await Promise.all([
+    (async () => {
+      try {
+        const existing = await store.index('key').get(fact.key)
+        const record = existing ? { ...fact, id: existing.id } : fact
+        await store.put(record)
+        fact = record
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+  return fact
+}
+
+export const deleteMemory = async (id: string): Promise<void> => {
+  const tx = (await getDB()).transaction('memories', 'readwrite')
+  await Promise.all([tx.store.delete(id), tx.done])
+}
+
+/** 一次清空全部记忆；返回清掉的条数，界面要显示「清掉了几条」 */
+export const clearMemories = async (): Promise<number> => {
+  const tx = (await getDB()).transaction('memories', 'readwrite')
+  const count = await tx.store.count()
+  await Promise.all([tx.store.clear(), tx.done])
+  return count
 }

@@ -15,7 +15,8 @@ import { useSettings } from '../settings.js'
 import { requestPersistentStorage } from './persistStorage.js'
 import { getProvider, type ProviderId } from '../api/providers.js'
 import { toInlineImage } from '../api/inlineImage.js'
-import { SYSTEM_PROMPT } from './systemPrompt.js'
+import { buildSystemPrompt } from './systemPrompt.js'
+import { formatFacts, rememberFromText } from './memory.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -666,7 +667,7 @@ export const sendMessage = (targetSessionId: string | null) => {
   }
   persist(sessionId)
   clearSentDraft(targetSessionId)
-  void streamReply(sessionId, reply, { history, question })
+  void streamReply(sessionId, reply, { history, question, learn: text })
   return true
 }
 
@@ -804,7 +805,20 @@ export const retryUpload = (sessionId: string, messageId: string) => {
   void streamReply(sessionId, reply, { history: path.slice(0, index - 1), question })
 }
 
-type Request = { history: Message[]; question: UserMessage; prefix?: AssistantMessage }
+type Request = {
+  history: Message[]
+  question: UserMessage
+  prefix?: AssistantMessage
+  /**
+   * 本轮要不要从她这句话里提炼记忆。
+   *
+   * 提炼放在 streamReply 内部、读快照**之后**做，顺序写死在同一个函数里：
+   * 先读已有事实拼提示词，再写本轮可能提炼出的新事实。反过来（或在外面并行发起）
+   * 会竞态 —— 她这一轮刚说的话可能被当成「她之前说过的」塞进同一轮请求。
+   * 重新生成不带这个字段：那句话已经提炼过，重复提炼会把时间戳刷成现在。
+   */
+  learn?: string
+}
 
 /**
  * 将 serverId 写回所有引用同一附件的消息。传入 null 会清除超限旧图的 ID，触发补传。
@@ -1069,6 +1083,20 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
   }
   streamFlushes.set(sessionId, flush)
 
+  /**
+   * 本轮提示词里的事实快照，以及从这里说的话里提炼记忆。
+   *
+   * 顺序必须是「先读快照、再提炼」，而且都放在重试循环外面：
+   * - 读在写前面，本轮刚说出口的那条只从下一轮生效，不会自己引用自己；
+   * - 放循环外面，附件补传重发时不会把同一条的时间戳反复刷成现在。
+   */
+  const facts = await db.loadMemories().catch(() => [])
+  if (request.learn) {
+    // 提炼走规则、不调模型：没命中触发词立即返回；命中但被拦下会通过监听通知界面
+    void rememberFromText(sessionId, request.learn)
+  }
+  const system = buildSystemPrompt(formatFacts(facts))
+
   try {
     for (let attempt = 0; ; attempt += 1) {
       /** 附件补齐前出错属于上传失败，请求还没有发出 */
@@ -1096,7 +1124,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           useSettings.getState().apiKey ?? '',
           {
             model: resolveModel(initial.model, useSettings.getState().provider),
-            system: SYSTEM_PROMPT,
+            system,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             safety_check: SAFETY_CHECK,
