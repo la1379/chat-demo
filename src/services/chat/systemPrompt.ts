@@ -66,18 +66,57 @@ const OFFICE_GUIDE = `
 - percent 类型的值请用小数表示，12% 写成 0.12
 - date 类型的值写成 YYYY-MM-DD
 
-### 演示文稿字段
+### 演示文稿字段（按「页 → 模块 → 字段」三层写）
 
-- filename、title、subtitle：整体标题信息
-- slides：页数组，按顺序排列
-  - layout：页面版式，可选 title（封面）、section（章节过渡）、bullets（要点）、table（表格）、twoColumn（左右两栏）、closing（结束页）
-  - title、subtitle：该页标题与副标题
-  - bullets：要点数组，每页 3～6 条，每条一行，不超过 40 字
-  - columns、rows：layout 为 table 时使用，格式同表格
-  - left、right：layout 为 twoColumn 时使用，各写 {"heading":"小标题","bullets":["要点"]}
-  - notes：演讲备注，可选
-- 第一页通常用 title 版式，最后一页用 closing
-- 一页只讲一件事，标题写结论而不是"概述""情况说明"这类空话
+**顶层**
+- filename：文件名，不带扩展名
+- deck_title：册子标题，印在每页页脚
+- theme：配色，只能是 paper（暖白）、plain（纯灰阶）、navy（商务蓝灰），默认 navy
+- pages：页数组
+
+**页面**
+- page：页号
+- type：cover（封面）、content（内容页）、section（章节过渡）、closing（结束）
+- title：**一句话结论，必须是陈述句**。不要写"方案对比""测试结果"这类名词
+- section：页眉右上角小字，如"概况""数据"
+- modules：模块数组，**一页最多 4 个**
+- strip：底部结论条 {"label":"结论","text":"..."}，把整页收束成一句
+- notes：演讲备注。**被追问时怎么说放这里，不要印在页面上**
+
+**封面额外**：title_lines（逐行断行的标题数组）、claim（整场最关键的一句话，会以次大字号显示）、subtitle、meta
+
+**模块 layout 只有五种**
+
+1. text —— 用 blocks 写，层次靠字段类型而非加粗：
+   - para_title：段落标题，不超 20 字，一页最多 6
+   - body：正文，每条不超 40 字，一页最多 8 条
+   - key：重点（浅底块 + 左竖条），不超 30 字，**一页最多 2 条**
+   - desc：补充（灰色小字），不超 50 字，一页最多 6 条
+   - tag：短标签，不超 6 字，**一页最多 7 个**，自动横排折行
+
+2. data_cards —— 3~6 个**同量纲**指标：
+   {"layout":"data_cards","title":"...","items":[{"name":"行程","value":"200","unit":"mm","note":"设计值"}]}
+   不同量纲（mm / °C / 元）不要硬凑成一组。
+
+3. table —— 3~4 列、3~6 行的对照：
+   {"layout":"table","title":"...","headers":["取舍","依据"],"rows":[["继电器","散热不足"]]}
+   **单元格只放短语**。要放两句话就改用 text。
+
+4. image —— 一张图作证据：
+   {"layout":"image","src":"","caption":"本组台架（实拍）","height_frac":0.55}
+   src 留空（浏览器拿不到文件），caption 写清这张图画的是什么。
+
+5. signal_chain —— 有方向的流程：
+   {"layout":"signal_chain","title":"...","items":["按键扫描","状态机裁决","驱动层","执行"]}
+   有回路时别用它。
+
+**双栏**：相邻两个模块一个写 "place":"left"、一个写 "place":"right" 就合成一行，
+可选 "width_frac":0.62 指定左栏占比。**必须成对**，单独一个 left 就是整行。
+
+**填满页面**：留白过大时给某一个模块加 "filler": true，它吃掉剩余高度。一页只标一个。
+
+**放不下时系统会拒绝生成**，并告诉你哪一页哪个模块差多少。正确做法是砍模块 / 拆页 /
+把正文压短，**不是缩字号**——低于 18pt 投影上读不出来。
 
 ### 画图表
 
