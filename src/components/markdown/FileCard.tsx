@@ -106,16 +106,32 @@ const WorkbookPreview = memo(function WorkbookPreview({ spec }: { spec: Workbook
 })
 
 const DeckPreview = memo(function DeckPreview({ spec }: { spec: DeckSpec }) {
+  const pages = spec.pages ?? []
   return (
     <ol className={styles.slideList}>
-      {spec.slides.map((slide, index) => {
-        const points = slide.bullets?.length ?? 0
+      {pages.map((page, index) => {
+        const mods = page.modules ?? []
+        const count = (k: string): number =>
+          mods.reduce((n, m) => n + ((m.layout ?? 'text') === k ? 1 : 0), 0)
+        const tableCount = count('table')
+        const cards = mods.reduce((n, m) => n + (m.items?.length ?? 0), 0)
         return (
           <li key={index} className={styles.slideItem}>
-            <span className={styles.slideNo}>{index + 1}</span>
-            <span className={styles.slideTitle}>{slide.title || slide.subtitle || '（无标题页）'}</span>
-            {points > 0 ? <span className={styles.slideMeta}>{points} 条要点</span> : null}
-            {slide.columns ? <span className={styles.slideMeta}>表格</span> : null}
+            <span className={styles.slideNo}>{page.page ?? index + 1}</span>
+            <span className={styles.slideTitle}>
+              {page.title || page.claim || page.titleLines?.join(' ') || '（无标题页）'}
+            </span>
+            {page.type && page.type !== 'content' ? (
+              <span className={styles.slideMeta}>
+                {page.type === 'cover' ? '封面' : page.type === 'section' ? '章节页' : page.type}
+              </span>
+            ) : null}
+            {mods.length > 0 ? (
+              <span className={styles.slideMeta}>{mods.length} 个模块</span>
+            ) : null}
+            {tableCount > 0 ? <span className={styles.slideMeta}>表格</span> : null}
+            {cards > 0 ? <span className={styles.slideMeta}>{cards} 张数据卡</span> : null}
+            {page.strip ? <span className={styles.slideMeta}>结论条</span> : null}
           </li>
         )
       })}
@@ -158,7 +174,7 @@ export const FileCard = memo(function FileCard({
     if (kind === 'xlsx') {
       return t('fileCardSheets', { count: (parsed as WorkbookSpec).sheets.length })
     }
-    return t('fileCardSlides', { count: (parsed as DeckSpec).slides.length })
+    return t('fileCardSlides', { count: (parsed as DeckSpec).pages?.length ?? 0 })
   }, [parsed, kind, t])
 
   const onDownload = async () => {
@@ -167,11 +183,17 @@ export const FileCard = memo(function FileCard({
     }
     setBusy(true)
     try {
-      const result =
-        kind === 'xlsx'
-          ? buildWorkbook(parsed as WorkbookSpec)
-          : await buildDeck(parsed as DeckSpec)
-      downloadBlob(result.blob, result.filename)
+      if (kind === 'xlsx') {
+        const result = buildWorkbook(parsed as WorkbookSpec)
+        downloadBlob(result.blob, result.filename)
+      } else {
+        const result = await buildDeck(parsed as DeckSpec)
+        // 排版警告要说出来：留白过大、被迫降字号这些是作者要判断的事
+        for (const w of result.warnings) {
+          showToast(w)
+        }
+        downloadBlob(result.blob, result.filename)
+      }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error))
     } finally {

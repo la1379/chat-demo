@@ -1,426 +1,807 @@
 /**
- * 生成 .pptx。
+ * 生成 .pptx（原子字段版）。
  *
- * 这里用 PptxGenJS 而不是手写 OOXML：pptx 的 theme / slideMaster / slideLayout
- * 是三份互相引用的 XML，手写极易产出 PowerPoint 打不开的文件。
+ * 与 ppt-architect skill 的 `render_json.py` 是同一套排版语义：
+ *   · 五个 layout（text / data_cards / table / image / signal_chain）
+ *   · 七个 kind（para_title / body / key / desc / tag / num / num_label）
+ *   · filler 吃余量、strip 结论条、双栏 width_frac
  *
- * 版面（16:9，13.333 × 7.5 英寸）与配色在这里集中定义，模版通过 layout 字段选择。
+ * 分层：`layout.ts` 算出每个模块的矩形，本文件只按矩形画，不做任何尺寸判断。
+ * 这条边界很重要——一旦绘制层开始「按内容微调位置」，服务端和浏览器就会排出
+ * 两种版式，而同一份 JSON 必须两端一致。
+ *
+ * 为什么用 PptxGenJS 而不是手写 OOXML：theme / slideMaster / slideLayout 是
+ * 三份互相引用的 XML，手写极易产出 PowerPoint 打不开的文件。
  */
 import PptxGenJS from 'pptxgenjs'
-import type { Column, DeckSpec, SlideSpec } from './spec.js'
+import type { BlockSpec, DeckSpec, ModuleSpec, PageSpec } from './spec.js'
 import { toFileName } from './spec.js'
+import { getTheme, type Theme } from './theme.js'
+import { planDeck, tableColumns, TAG_PAD_X, TAG_PAD_Y, type ParsedPage } from './layout.js'
+import { textWidthIn, wrapLines, textHeightIn } from './measure.js'
 
-/** 讲稿正文配色；与 Office 默认主题差异明显，避免看起来像没做过设计 */
-const C = {
-  primary: '1F3864',
-  accent: 'C9A227',
-  ink: '333333',
-  muted: '7F7F7F',
-  line: 'D9D9D9',
-  soft: 'F2F5FA',
-  white: 'FFFFFF',
-} as const
+const FONT = 'Microsoft YaHei'
 
-const FONT = '微软雅黑'
-const W = 13.333
-const H = 7.5
-const MARGIN = 0.75
-const CONTENT_W = W - MARGIN * 2
+/** PptxGenJS 不吃 "#"，与 python-pptx 一致：统一去掉前缀再转大写 */
+const hex = (value: string): string => value.replace(/^#/, '').toUpperCase()
 
-/** 每页都要有的页脚：细线 + 页码 */
-const addFooter = (slide: PptxGenJS.Slide, pageNo: number, deckTitle: string | undefined) => {
-  slide.addShape('line', {
-    x: MARGIN,
-    y: H - 0.62,
-    w: CONTENT_W,
-    h: 0,
-    line: { color: C.line, width: 0.75 },
+/** 关掉默认投影。不关的话每个 shape 都会拖一层灰影 */
+const NO_SHADOW = { type: 'none' as const, color: 'FFFFFF', opacity: 0, blur: 0, angle: 0, offset: 0 }
+
+type Ctx = {
+  pptx: PptxGenJS
+  T: Theme
+  deckTitle: string
+  total: number
+}
+
+// ---------------------------------------------------------------- 图元
+
+const rect = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  opts: { fill?: string; line?: string; lineW?: number; radius?: number } = {}
+): void => {
+  void ctx
+  slide.addShape(ctx.pptx.ShapeType.roundRect, {
+    x,
+    y,
+    w,
+    h,
+    fill: opts.fill ? { color: hex(opts.fill) } : { color: 'FFFFFF', transparency: 100 },
+    line: opts.line
+      ? { color: hex(opts.line), width: opts.lineW ?? 0.75 }
+      : { color: 'FFFFFF', width: 0, transparency: 100 },
+    ...(opts.radius !== undefined ? { rectRadius: opts.radius } : {}),
+    shadow: NO_SHADOW,
   })
-  if (deckTitle) {
-    slide.addText(deckTitle, {
-      x: MARGIN,
-      y: H - 0.55,
-      w: CONTENT_W - 1,
-      h: 0.32,
-      fontFace: FONT,
-      fontSize: 10,
-      color: C.muted,
-      valign: 'middle',
-    })
-  }
-  slide.addText(String(pageNo), {
-    x: W - MARGIN - 0.6,
-    y: H - 0.55,
-    w: 0.6,
-    h: 0.32,
+}
+
+/** 无内边距文本框 */
+const textBox = (
+  _ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  runs: PptxGenJS.TextProps[],
+  opts: { align?: 'left' | 'center' | 'right'; valign?: 'top' | 'middle' | 'bottom'; lineSpacing?: number } = {}
+): void => {
+  slide.addText(runs, {
+    x,
+    y,
+    w,
+    h,
+    margin: 0,
     fontFace: FONT,
-    fontSize: 10,
-    color: C.muted,
-    align: 'right',
-    valign: 'middle',
+    align: opts.align ?? 'left',
+    valign: opts.valign ?? 'top',
+    ...(opts.lineSpacing ? { lineSpacingMultiple: opts.lineSpacing / 100 } : {}),
+    shadow: NO_SHADOW,
   })
 }
 
-/** 页眉：小标题条，给正文页一个统一的开头 */
-const addHeader = (slide: PptxGenJS.Slide, title: string | undefined) => {
-  if (!title) {
-    return 1.35
-  }
-  slide.addText(title, {
-    x: MARGIN,
-    y: 0.52,
-    w: CONTENT_W,
-    h: 0.7,
+type RunOpts = { size: number; color: string; bold?: boolean }
+
+const run = (text: string, o: RunOpts): PptxGenJS.TextProps => ({
+  text,
+  options: {
+    fontSize: o.size,
+    color: hex(o.color),
+    bold: o.bold ?? false,
     fontFace: FONT,
-    fontSize: 28,
-    bold: true,
-    color: C.primary,
-    valign: 'middle',
-  })
-  slide.addShape('line', {
-    x: MARGIN,
-    y: 1.28,
-    w: 1.5,
-    h: 0,
-    line: { color: C.accent, width: 3 },
-  })
-  return 1.6
-}
+  },
+})
 
-const asCellText = (value: string | number | null, column: Column | undefined): string => {
-  if (value === null || value === undefined) {
-    return ''
-  }
-  if (typeof value === 'number') {
-    if (column?.type === 'currency') {
-      return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    }
-    if (column?.type === 'percent') {
-      return `${(value * 100).toFixed(1)}%`
-    }
-    return value.toLocaleString('zh-CN')
-  }
-  return value
-}
+// ---------------------------------------------------------------- 页眉 / 页脚
 
-/** 表格页：列宽按内容长度分配，至少保证每列可读 */
-const addTable = (slide: PptxGenJS.Slide, spec: SlideSpec, top: number) => {
-  const columns = spec.columns ?? []
-  const rows = spec.rows ?? []
-  if (columns.length === 0 || rows.length === 0) {
-    return
+const drawHeader = (ctx: Ctx, slide: PptxGenJS.Slide, pl: ParsedPage): void => {
+  const c = ctx.T.colors
+  const g = ctx.T.geo
+  // 标题太长就缩字号，但最低到 module 字号；仍超两行由 planPage 之外这里兜底
+  let size = ctx.T.font.title
+  while (size > ctx.T.font.module && textWidthIn(pl.title, size) > g.contentW - 3.2) {
+    size -= 2
   }
-  // 行数过多会溢出页面，超出部分截断并在页脚提示，不静默丢数据不管
-  const maxRows = 12
-  const visible = rows.slice(0, maxRows)
-
-  const weights = columns.map((column) => {
-    const headerLen = column.title.length * 2
-    const bodyLen = Math.max(
-      0,
-      ...rows.map((row) => {
-        const index = columns.indexOf(column)
-        const value = asCellText(row[index] ?? null, column)
-        return value.length * (column.type === 'text' ? 2 : 1)
-      })
+  const lines = wrapLines(pl.title, size, g.contentW - 3.2)
+  const titleH = Math.max(g.headerH, (lines * size * 1.04) / 72)
+  textBox(
+    ctx,
+    slide,
+    g.margin,
+    g.headerY,
+    g.contentW - 3.2,
+    titleH,
+    [run(pl.title, { size, color: c.ink, bold: true })],
+    { valign: 'middle', lineSpacing: 104 }
+  )
+  if (pl.section) {
+    textBox(
+      ctx,
+      slide,
+      g.sw - g.margin - 3.1,
+      g.headerY + 0.08,
+      3.1,
+      0.36,
+      [run(pl.section, { size: ctx.T.font.desc, color: c.muted })],
+      { align: 'right', valign: 'middle' }
     )
-    return Math.max(8, Math.min(40, Math.max(headerLen, bodyLen)))
+  }
+  slide.addShape(ctx.pptx.ShapeType.line, {
+    x: g.margin,
+    y: g.ruleY,
+    w: g.contentW,
+    h: 0,
+    line: { color: hex(c.hair), width: 1 },
+    shadow: NO_SHADOW,
   })
-  const total = weights.reduce((sum, weight) => sum + weight, 0)
-  const colW = weights.map((weight) => (weight / total) * CONTENT_W)
-
-  const header: PptxGenJS.TableRow = columns.map((column) => ({
-    text: column.title,
-    options: {
-      bold: true,
-      color: C.white,
-      fill: { color: C.primary },
-      align: column.type === 'text' ? 'left' : 'right',
-      fontFace: FONT,
-      fontSize: 12,
-      valign: 'middle',
-    },
-  }))
-
-  const body: PptxGenJS.TableRow[] = visible.map((row, rowIndex) =>
-    columns.map((column, colIndex) => ({
-      text: asCellText(row[colIndex] ?? null, column),
-      options: {
-        color: C.ink,
-        fill: { color: rowIndex % 2 === 0 ? C.white : C.soft },
-        align: column.type === 'text' ? 'left' : 'right',
-        fontFace: FONT,
-        fontSize: 11,
-        valign: 'middle',
-      },
-    }))
+  rect(ctx, slide, g.margin, g.ruleY - 0.02, 0.95, 0.04, { fill: c.accent })
+  if (ctx.deckTitle) {
+    textBox(
+      ctx,
+      slide,
+      g.margin,
+      g.footerY,
+      6.6,
+      0.3,
+      [run(ctx.deckTitle, { size: ctx.T.font.desc, color: c.muted })],
+      { valign: 'middle' }
+    )
+  }
+  textBox(
+    ctx,
+    slide,
+    g.sw - g.margin - 2,
+    g.footerY,
+    2,
+    0.3,
+    [run(`${pl.page} / ${ctx.total}`, { size: ctx.T.font.desc, color: c.muted })],
+    { align: 'right', valign: 'middle' }
   )
+}
 
-  slide.addTable([header, ...body], {
-    x: MARGIN,
-    y: top,
-    w: CONTENT_W,
-    colW,
-    rowH: 0.42,
-    border: { type: 'solid', color: C.line, pt: 0.75 },
-    autoPage: false,
-  })
+const drawModuleTitle = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x: number,
+  y: number,
+  w: number
+): number => {
+  if (!mod.title) {
+    return 0
+  }
+  const h = textHeightIn(mod.title, ctx.T.font.module, w, 1.14)
+  textBox(
+    ctx,
+    slide,
+    x,
+    y,
+    w,
+    h + 0.06,
+    [run(mod.title, { size: ctx.T.font.module, color: ctx.T.colors.ink, bold: true })],
+    { lineSpacing: 114 }
+  )
+  return h + 0.16
+}
 
-  if (rows.length > maxRows) {
-    slide.addText(`表格较长，此处显示前 ${maxRows} 行，完整数据见配套的 Excel 报表`, {
-      x: MARGIN,
-      y: top + 0.42 * (visible.length + 1) + 0.12,
-      w: CONTENT_W,
-      h: 0.32,
-      fontFace: FONT,
-      fontSize: 10,
-      color: C.muted,
-      italic: true,
-    })
+// ---------------------------------------------------------------- block 排版
+
+const gapBetween = (prev: BlockSpec | null, cur: BlockSpec): number => {
+  if (!prev) {
+    return 0
+  }
+  if (prev.kind === 'para_title') {
+    return 0.1
+  }
+  if (cur.kind === 'para_title') {
+    return 0.2
+  }
+  if (prev.kind === 'key' || cur.kind === 'key') {
+    return 0.14
+  }
+  if (prev.kind === 'desc') {
+    return 0.08
+  }
+  return 0.12
+}
+
+const blockH = (b: BlockSpec, w: number, T: Theme): number => {
+  const text = b.text ?? ''
+  switch (b.kind) {
+    case 'para_title': return textHeightIn(text, T.font.module, w, 1.16)
+    case 'key': return textHeightIn(text, T.font.body, w - 0.34, 1.24) + 0.2
+    case 'desc': return textHeightIn(text, T.font.desc, w, 1.26)
+    case 'num': return (T.font.num * 1.1) / 72
+    case 'num_label': return (T.font.numLabel * 1.3) / 72
+    default: return textHeightIn(text, T.font.body, w, 1.28)
   }
 }
 
-/** 要点页：首行加粗色块引导，正文用项目符号 */
-const addBullets = (slide: PptxGenJS.Slide, bullets: string[], top: number, side?: { x: number; w: number }) => {
-  if (bullets.length === 0) {
-    return
-  }
-  const x = side?.x ?? MARGIN
-  const w = side?.w ?? CONTENT_W
-  // 条目多就缩小字号，避免溢出页面
-  const fontSize = bullets.length > 6 ? 16 : bullets.length > 4 ? 18 : 20
-  slide.addText(
-    bullets.map((text) => ({
-      text,
-      options: { bullet: { code: '25CF' }, breakLine: true },
-    })),
-    {
-      x,
-      y: top,
-      w,
-      h: H - top - 0.85,
-      fontFace: FONT,
-      fontSize,
-      color: C.ink,
-      lineSpacingMultiple: 1.4,
-      valign: 'top',
-      paraSpaceAfter: 10,
+const tagRowH = (T: Theme): number => (T.font.tag * 1.24) / 72 + TAG_PAD_Y * 2
+
+const tagBlockH = (tags: BlockSpec[], width: number, T: Theme): number => {
+  const rowH = tagRowH(T)
+  let rows = 1
+  let used = 0
+  for (const t of tags) {
+    const w = textWidthIn(t.text ?? '', T.font.tag) + TAG_PAD_X * 2 + 0.1
+    if (used + w > width && used > 0) {
+      rows += 1
+      used = w
+    } else {
+      used += w
     }
-  )
-}
-
-const addTitleSlide = (pptx: PptxGenJS, spec: SlideSpec, deck: DeckSpec) => {
-  const slide = pptx.addSlide()
-  slide.background = { color: C.primary }
-  // 右下角装饰块，避免整页纯色显得空
-  slide.addShape('rect', {
-    x: W - 3.6,
-    y: H - 3.6,
-    w: 3.6,
-    h: 3.6,
-    fill: { color: '2A4775' },
-    line: { color: '2A4775', width: 0 },
-  })
-  slide.addShape('rect', {
-    x: MARGIN,
-    y: H / 2 - 0.95,
-    w: 1.2,
-    h: 0.06,
-    fill: { color: C.accent },
-    line: { color: C.accent, width: 0 },
-  })
-  slide.addText(spec.title ?? deck.title ?? '演示文稿', {
-    x: MARGIN,
-    y: H / 2 - 0.75,
-    w: CONTENT_W - 1.5,
-    h: 1.3,
-    fontFace: FONT,
-    fontSize: 40,
-    bold: true,
-    color: C.white,
-    valign: 'middle',
-  })
-  const subtitle = spec.subtitle ?? deck.subtitle
-  if (subtitle) {
-    slide.addText(subtitle, {
-      x: MARGIN,
-      y: H / 2 + 0.6,
-      w: CONTENT_W - 1.5,
-      h: 0.6,
-      fontFace: FONT,
-      fontSize: 18,
-      color: 'C7D2E4',
-      valign: 'middle',
-    })
   }
-  return slide
+  return rows * rowH + (rows - 1) * 0.1
 }
 
-const addSectionSlide = (pptx: PptxGenJS, spec: SlideSpec) => {
-  const slide = pptx.addSlide()
-  slide.background = { color: C.soft }
-  slide.addShape('rect', {
-    x: 0,
-    y: 0,
-    w: 0.28,
-    h: H,
-    fill: { color: C.primary },
-    line: { color: C.primary, width: 0 },
-  })
-  slide.addText(spec.title ?? '', {
-    x: MARGIN,
-    y: H / 2 - 0.7,
-    w: CONTENT_W,
-    h: 1,
-    fontFace: FONT,
-    fontSize: 32,
-    bold: true,
-    color: C.primary,
-    valign: 'middle',
-  })
-  if (spec.subtitle) {
-    slide.addText(spec.subtitle, {
-      x: MARGIN,
-      y: H / 2 + 0.35,
-      w: CONTENT_W,
-      h: 0.5,
-      fontFace: FONT,
-      fontSize: 16,
-      color: C.muted,
-      valign: 'middle',
-    })
+/** 文字模块的自然高度（不含被 filler 撑出来的余量） */
+const naturalTextH = (mod: ModuleSpec, width: number, T: Theme): number => {
+  let h = mod.title ? textHeightIn(mod.title, T.font.module, width, 1.14) + 0.16 : 0
+  let prev: BlockSpec | null = null
+  const blocks = mod.blocks ?? []
+  for (const b of blocks.filter((x) => x.kind !== 'tag')) {
+    h += gapBetween(prev, b) + blockH(b, width, T)
+    prev = b
   }
-  return slide
+  const tags = blocks.filter((b) => b.kind === 'tag')
+  if (tags.length > 0) {
+    if (prev) {
+      h += 0.14
+    }
+    h += tagBlockH(tags, width, T)
+  }
+  return h
 }
 
-const addClosingSlide = (pptx: PptxGenJS, spec: SlideSpec) => {
-  const slide = pptx.addSlide()
-  slide.background = { color: C.primary }
-  slide.addText(spec.title ?? '谢谢', {
-    x: MARGIN,
-    y: H / 2 - 0.8,
-    w: CONTENT_W,
-    h: 1,
-    fontFace: FONT,
-    fontSize: 40,
-    bold: true,
-    color: C.white,
-    align: 'center',
-    valign: 'middle',
-  })
-  if (spec.subtitle) {
-    slide.addText(spec.subtitle, {
-      x: MARGIN,
-      y: H / 2 + 0.4,
-      w: CONTENT_W,
-      h: 0.5,
-      fontFace: FONT,
-      fontSize: 16,
-      color: 'C7D2E4',
+const drawTags = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  texts: string[],
+  x: number,
+  y: number,
+  w: number
+): number => {
+  const T = ctx.T
+  const c = T.colors
+  const size = T.font.tag
+  const rowH = tagRowH(T)
+  let cx = x
+  let cy = y
+  for (const t of texts) {
+    const tw = textWidthIn(t, size) + TAG_PAD_X * 2
+    if (cx + tw > x + w && cx > x) {
+      cx = x
+      cy += rowH + 0.1
+    }
+    rect(ctx, slide, cx, cy, tw, rowH, { fill: c.chip, radius: 0.3 })
+    textBox(ctx, slide, cx, cy, tw, rowH, [run(t, { size, color: c.ink2 })], {
       align: 'center',
       valign: 'middle',
     })
+    cx += tw + 0.1
   }
-  return slide
+  return cy + rowH
 }
 
-/** 生成 pptx Blob。 */
-export const buildDeck = async (spec: DeckSpec): Promise<{ blob: Blob; filename: string }> => {
+const drawTextModule = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x0: number,
+  y0: number,
+  w0: number,
+  boxH: number
+): void => {
+  const c = ctx.T.colors
+  const T = ctx.T
+  let x = x0
+  let y = y0
+  let w = w0
+
+  // 只有给的高度比自然高度大 0.30 in 以上才铺卡片底——否则纯文字更省地方
+  const natural = naturalTextH(mod, w0, T)
+  if (boxH - natural > 0.3) {
+    rect(ctx, slide, x0, y0, w0, boxH, {
+      fill: c.card,
+      line: c.hair,
+      lineW: 0.75,
+      radius: T.geo.cardRadius,
+    })
+    const pad = 0.3
+    // 余量一半放上面：卡片内文字视觉居中，而不是全贴顶
+    y = y0 + Math.max(pad, (boxH - natural) / 2)
+    x = x0 + pad
+    w = w0 - pad * 2
+  }
+
+  let cy = y + drawModuleTitle(ctx, slide, mod, x, y, w)
+  const blocks = mod.blocks ?? []
+  const tags = blocks.filter((b) => b.kind === 'tag')
+  const bodyBlocks = blocks.filter((b) => b.kind !== 'tag')
+  let prev: BlockSpec | null = null
+
+  for (const b of bodyBlocks) {
+    cy += gapBetween(prev, b)
+    const text = b.text ?? ''
+    const h = blockH(b, w, T)
+    if (b.kind === 'para_title') {
+      textBox(ctx, slide, x, cy, w, h + 0.04,
+        [run(text, { size: T.font.module, color: c.ink, bold: true })], { lineSpacing: 116 })
+    } else if (b.kind === 'key') {
+      rect(ctx, slide, x, cy, w, h, { fill: c.chip })
+      rect(ctx, slide, x, cy, 0.048, h, { fill: c.accent })
+      textBox(ctx, slide, x + 0.24, cy, w - 0.38, h,
+        [run(text, { size: T.font.body, color: c.ink, bold: true })],
+        { valign: 'middle', lineSpacing: 124 })
+    } else if (b.kind === 'desc') {
+      textBox(ctx, slide, x, cy, w, h + 0.04,
+        [run(text, { size: T.font.desc, color: c.muted })], { lineSpacing: 126 })
+    } else if (b.kind === 'num') {
+      textBox(ctx, slide, x, cy, w, h,
+        [run(text, { size: T.font.num, color: c.accent, bold: true })], { lineSpacing: 110 })
+    } else if (b.kind === 'num_label') {
+      textBox(ctx, slide, x, cy, w, h,
+        [run(text, { size: T.font.numLabel, color: c.muted })], { lineSpacing: 130 })
+    } else {
+      textBox(ctx, slide, x, cy, w, h + 0.04,
+        [run(text, { size: T.font.body, color: c.ink2 })], { lineSpacing: 128 })
+    }
+    cy += h
+    prev = b
+  }
+
+  if (tags.length > 0) {
+    cy += 0.14
+    drawTags(ctx, slide, tags.map((t) => t.text ?? ''), x, cy, w)
+  }
+}
+
+// ---------------------------------------------------------------- data_cards
+
+const cardNaturalH = (
+  items: { name?: string; value?: string | number; unit?: string; note?: string }[],
+  cw: number,
+  T: Theme
+): number => {
+  let tallest = 0.86
+  for (const it of items) {
+    const val = String(it.value ?? '')
+    const unit = String(it.unit ?? '')
+    const numW = textWidthIn(val + unit, T.font.num)
+    const factor = numW < cw - 0.3 ? 1 : 0.8
+    let h = (T.font.num * factor * 1.16) / 72
+    h += 0.1 + textHeightIn(String(it.name ?? ''), T.font.numLabel, cw - 0.3, 1.26)
+    if (it.note) {
+      h += 0.06 + textHeightIn(it.note, T.font.desc, cw - 0.3, 1.24)
+    }
+    tallest = Math.max(tallest, h + 0.42)
+  }
+  return tallest
+}
+
+const drawDataCards = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x: number,
+  y: number,
+  w: number,
+  rowH: number
+): void => {
+  const T = ctx.T
+  const c = T.colors
+  const g = T.geo
+  const cy0 = y + drawModuleTitle(ctx, slide, mod, x, y, w)
+  const items = mod.items ?? []
+  const perRow = items.length > 4 ? 4 : Math.max(1, items.length)
+  const cw = (w - g.cardPad * (perRow - 1)) / perRow
+  let cardH = cardNaturalH(items, cw, T)
+  if (rowH) {
+    const avail = rowH - (cy0 - y)
+    if (avail > cardH) {
+      cardH = avail
+    }
+  }
+  items.forEach((it, i) => {
+    const cx = x + (i % perRow) * (cw + g.cardPad)
+    const yy = cy0 + Math.floor(i / perRow) * (cardH + 0.18)
+    rect(ctx, slide, cx, yy, cw, cardH, {
+      fill: c.card,
+      line: c.hair,
+      lineW: 0.75,
+      radius: g.cardRadius,
+    })
+    const val = String(it.value ?? '')
+    const unit = String(it.unit ?? '')
+    let nsize = T.font.num
+    while (nsize > T.font.num * 0.6 && textWidthIn(val + unit, nsize) > cw - 0.34) {
+      nsize -= 2
+    }
+    const numH = (nsize * 1.2) / 72
+    const runs: PptxGenJS.TextProps[] = [run(val, { size: nsize, color: c.accent, bold: true })]
+    if (unit) {
+      runs.push(run(unit, { size: Math.max(T.font.body, nsize * 0.55), color: c.accent, bold: true }))
+    }
+    textBox(ctx, slide, cx + 0.17, yy + 0.16, cw - 0.3, numH + 0.04, runs, { lineSpacing: 110 })
+    textBox(ctx, slide, cx + 0.17, yy + 0.16 + numH + 0.1, cw - 0.32, 0.42,
+      [run(String(it.name ?? ''), { size: T.font.numLabel, color: c.muted })],
+      { lineSpacing: 124 })
+    if (it.note) {
+      textBox(ctx, slide, cx + 0.17, yy + cardH - 0.44, cw - 0.32, 0.38,
+        [run(String(it.note), { size: T.font.desc, color: c.muted })], { lineSpacing: 120 })
+    }
+  })
+}
+
+// ---------------------------------------------------------------- table
+
+const drawTable = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x: number,
+  y: number,
+  w: number,
+  boxH?: number
+): void => {
+  const T = ctx.T
+  const c = T.colors
+  const cy = y + drawModuleTitle(ctx, slide, mod, x, y, w)
+  const widths = tableColumns(mod, w, T)
+  const headers = mod.headers ?? []
+  const rows = mod.rows ?? []
+  const size = T.font.body
+  const headH = Math.max(...headers.map((h, i) => textHeightIn(h, size, widths[i] - 0.2, 1.2))) + 0.18
+  let bodyHs = rows.map(
+    (r) =>
+      Math.max(...widths.map((_, i) => textHeightIn(String(r[i] ?? ''), size, widths[i] - 0.2, 1.22))) +
+      0.26
+  )
+  // 只有低于最小可读行高时才允许长高。为填空白而撑松行距，看起来就是行距失控
+  if (boxH && bodyHs.length > 0) {
+    const sum = bodyHs.reduce((a, b) => a + b, 0)
+    const avail = boxH - (cy - y) - headH
+    const cap = Math.max(0, 0.46 * bodyHs.length - sum)
+    if (avail > sum + 0.02 && cap > 0) {
+      const extra = Math.min(avail - sum, cap) / bodyHs.length
+      bodyHs = bodyHs.map((h) => h + extra)
+    }
+  }
+  const totalH = headH + bodyHs.reduce((a, b) => a + b, 0)
+
+  const border = (color: string) => ({ type: 'solid' as const, pt: 0.75, color: hex(color) })
+  const tableRows: PptxGenJS.TableRow[] = [
+    headers.map((h) => ({
+      text: h,
+      options: {
+        fill: { color: hex(c.chip) },
+        color: hex(c.ink),
+        bold: true,
+        fontSize: size,
+        fontFace: FONT,
+        align: 'left' as const,
+        valign: 'middle' as const,
+        border: border(c.hair),
+        margin: 4,
+      },
+    })),
+    ...rows.map((r, ri) => {
+      const fill = ri % 2 === 1 ? c.chip : c.card
+      return widths.map((_, ci) => ({
+        text: String(r[ci] ?? ''),
+        options: {
+          fill: { color: hex(fill) },
+          color: hex(c.ink2),
+          fontSize: size,
+          fontFace: FONT,
+          align: 'left' as const,
+          valign: 'middle' as const,
+          border: border(ri < rows.length - 1 ? c.hair : c.card),
+          margin: 4,
+        },
+      }))
+    }),
+  ]
+
+  slide.addTable(tableRows, {
+    x,
+    y: cy,
+    w: widths.reduce((a, b) => a + b, 0),
+    h: totalH,
+    colW: widths,
+    rowH: [headH, ...bodyHs],
+    autoPage: false,
+    valign: 'middle',
+  })
+}
+
+// ---------------------------------------------------------------- image
+
+const drawImage = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void => {
+  const T = ctx.T
+  const c = T.colors
+  const g = T.geo
+  const cy = y + drawModuleTitle(ctx, slide, mod, x, y, w)
+  const capH = mod.caption ? 0.36 : 0
+  const boxH = h - (cy - y) - capH
+  rect(ctx, slide, x, cy, w, boxH, {
+    fill: c.card,
+    line: c.hair,
+    lineW: 0.75,
+    radius: g.cardRadius,
+  })
+  // 浏览器里拿不到模型所指的图片文件，只能画占位框。
+  // 真实图片走上传链路补进来（见 RecolorPanel / 图片插入）
+  const label = mod.src ? `（待插入图片：${mod.src}）` : '（图片）'
+  textBox(ctx, slide, x + 0.14, cy + 0.14, w - 0.28, Math.max(0.4, boxH - 0.28),
+    [run(label, { size: T.font.desc, color: c.muted })],
+    { align: 'center', valign: 'middle' })
+  if (mod.caption) {
+    textBox(ctx, slide, x, y + h - capH, w, capH,
+      [run(mod.caption, { size: T.font.desc, color: c.muted })],
+      { valign: 'middle', lineSpacing: 120 })
+  }
+}
+
+// ---------------------------------------------------------------- signal_chain
+
+const drawSignalChain = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  mod: ModuleSpec,
+  x: number,
+  y: number,
+  w: number,
+  boxH?: number
+): void => {
+  const T = ctx.T
+  const c = T.colors
+  const cy0 = y + drawModuleTitle(ctx, slide, mod, x, y, w)
+  const items = mod.chain ?? []
+  const n = Math.max(1, items.length)
+  let bh = 0
+  for (const it of items) {
+    bh = Math.max(bh, textHeightIn(it, T.font.body, w - 0.44, 1.12) + 0.22)
+  }
+  bh = Math.max(bh, 0.56)
+  const gap = 0.22
+  if (boxH) {
+    const avail = boxH - (cy0 - y) - gap * (n - 1)
+    if (avail > bh * n + 0.02) {
+      bh = Math.min(avail / n, bh + 0.26)
+    }
+  }
+  items.forEach((it, i) => {
+    const yy = cy0 + i * (bh + gap)
+    rect(ctx, slide, x, yy, w, bh, { fill: c.chip })
+    rect(ctx, slide, x, yy, 0.048, bh, { fill: c.accent })
+    textBox(ctx, slide, x + 0.22, yy, w - 0.4, bh,
+      [run(it, { size: T.font.body, color: c.ink2 })],
+      { valign: 'middle', lineSpacing: 112 })
+    if (i < n - 1) {
+      slide.addShape(ctx.pptx.ShapeType.downArrow, {
+        x: x + w / 2 - 0.11,
+        y: yy + bh + (gap - 0.14) / 2,
+        w: 0.22,
+        h: 0.14,
+        fill: { color: hex(c.muted) },
+        line: { color: hex(c.muted), width: 0 },
+        shadow: NO_SHADOW,
+      })
+    }
+  })
+}
+
+// ---------------------------------------------------------------- strip
+
+const drawStrip = (
+  ctx: Ctx,
+  slide: PptxGenJS.Slide,
+  strip: { label?: string; text?: string },
+  stripY: number
+): void => {
+  const T = ctx.T
+  const c = T.colors
+  const g = T.geo
+  rect(ctx, slide, g.margin, stripY, g.contentW, g.stripH, {
+    fill: c.card,
+    line: c.hair,
+    lineW: 0.75,
+    radius: 0.06,
+  })
+  rect(ctx, slide, g.margin, stripY + 0.13, 0.045, g.stripH - 0.26, { fill: c.accent })
+  const runs: PptxGenJS.TextProps[] = []
+  if (strip.label) {
+    runs.push(run(`${strip.label}　`, { size: T.font.body, color: c.accent, bold: true }))
+  }
+  runs.push(run(strip.text ?? '', { size: T.font.body, color: c.ink2 }))
+  textBox(ctx, slide, g.margin + 0.3, stripY, g.contentW - 0.58, g.stripH, runs, {
+    valign: 'middle',
+    lineSpacing: 124,
+  })
+}
+
+// ---------------------------------------------------------------- 封面 / 章节页
+
+const drawCover = (ctx: Ctx, slide: PptxGenJS.Slide, page: PageSpec): void => {
+  const T = ctx.T
+  const c = T.colors
+  slide.background = { color: hex(c.bg) }
+  if (page.section) {
+    textBox(ctx, slide, 0.95, 1.5, 5.3, 0.32,
+      [run(page.section, { size: T.font.desc, color: c.muted })])
+  }
+  const lines =
+    page.titleLines && page.titleLines.length > 0
+      ? page.titleLines
+      : page.title
+        ? [page.title]
+        : []
+  let cy = 1.92
+  // 最长那行决定所有行字号，避免两行大小不一致
+  let nsize = T.font.coverTitle
+  const longest = lines.reduce((a, b) => (textWidthIn(a, nsize) >= textWidthIn(b, nsize) ? a : b), '')
+  while (nsize > T.font.title && longest && textWidthIn(longest, nsize) > 5.3) {
+    nsize -= 2
+  }
+  const lineH = (nsize * 1.22) / 72
+  for (const ln of lines) {
+    textBox(ctx, slide, 0.95, cy, 5.3, lineH,
+      [run(ln, { size: nsize, color: c.ink, bold: true })], { lineSpacing: 114 })
+    cy += lineH
+  }
+  cy += 0.2
+  rect(ctx, slide, 0.97, cy, 0.86, 0.028, { fill: c.accent })
+  cy += 0.22
+  if (page.claim) {
+    let csize = T.font.title * 0.9
+    while (csize > T.font.body && textWidthIn(page.claim, csize) > 5.2) {
+      csize -= 1
+    }
+    const h = (csize * 1.2) / 72
+    textBox(ctx, slide, 0.95, cy, 5.2, h,
+      [run(page.claim, { size: Math.round(csize), color: c.ink, bold: true })],
+      { lineSpacing: 110 })
+    cy += h + 0.14
+  }
+  if (page.subtitle) {
+    textBox(ctx, slide, 0.95, cy, 5.15, 0.46,
+      [run(page.subtitle, { size: T.font.body, color: c.muted })], { lineSpacing: 120 })
+    cy += 0.5
+  }
+  if (page.meta) {
+    textBox(ctx, slide, 0.95, 5.52, 5.2, 0.32,
+      [run(page.meta, { size: T.font.desc, color: c.muted })])
+  }
+  if (page.image?.src) {
+    const CW = 6.34
+    const CX = 6.44
+    const CY = 1.75
+    const CH = 3.58
+    rect(ctx, slide, CX, CY, CW, CH, { fill: c.card, radius: 0.03 })
+    textBox(ctx, slide, CX + 0.15, CY + 0.15, CW - 0.3, CH - 0.7,
+      [run(`（待插入图片：${page.image.src}）`, { size: T.font.desc, color: c.muted })],
+      { align: 'center', valign: 'middle' })
+    if (page.image.caption) {
+      textBox(ctx, slide, CX + 0.15, CY + CH - 0.5, CW - 0.3, 0.4,
+        [run(page.image.caption, { size: T.font.desc, color: c.muted })])
+    }
+  }
+}
+
+const drawSectionPage = (ctx: Ctx, slide: PptxGenJS.Slide, page: PageSpec): void => {
+  const T = ctx.T
+  const c = T.colors
+  const g = T.geo
+  slide.background = { color: hex(c.bg) }
+  rect(ctx, slide, 0, 0, 0.22, g.sh, { fill: c.accent })
+  const cy = g.sh / 2 - 0.85
+  textBox(ctx, slide, 1.1, cy, g.contentW - 1, 1,
+    [run(page.title ?? '', { size: T.font.title + 2, color: c.ink, bold: true })],
+    { valign: 'middle', lineSpacing: 110 })
+  if (page.subtitle) {
+    textBox(ctx, slide, 1.1, cy + 0.95, g.contentW - 1, 0.5,
+      [run(page.subtitle, { size: T.font.body, color: c.muted })])
+  }
+}
+
+// ---------------------------------------------------------------- 主入口
+
+export type BuildDeckResult = {
+  blob: Blob
+  filename: string
+  /** 排版层的警告（留白过大、被迫降字号等），要原样给用户看 */
+  warnings: string[]
+  pages: ParsedPage[]
+}
+
+/**
+ * 生成 pptx。
+ *
+ * 失败时抛 FitError，消息直接给用户看——它已写清「哪一页哪个模块差多少、
+ * 该怎么减法」，上层不要再用模糊提示盖掉。
+ */
+export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
+  const T = getTheme(deck.theme, deck.scale)
+  const { plans, warnings, theme } = planDeck(deck, T)
+
   const pptx = new PptxGenJS()
-  pptx.defineLayout({ name: 'CUSTOM_16x9', width: W, height: H })
+  pptx.defineLayout({ name: 'CUSTOM_16x9', width: 13.333, height: 7.5 })
   pptx.layout = 'CUSTOM_16x9'
   pptx.author = ''
   pptx.company = ''
-  pptx.title = spec.title ?? ''
+  pptx.title = deck.title ?? ''
 
-  const deckTitle = spec.title
-  spec.slides.forEach((slideSpec, index) => {
-    const pageNo = index + 1
-    // 封面不显示页码，其余页统一加页眉页脚
-    switch (slideSpec.layout) {
-      case 'title': {
-        addTitleSlide(pptx, slideSpec, spec)
-        return
+  const ctx: Ctx = {
+    pptx,
+    T: theme,
+    deckTitle: deck.title ?? '',
+    total: (deck.pages ?? []).length,
+  }
+  const plansByNo = new Map(plans.map((p) => [p.page, p]))
+
+  for (const srcPage of deck.pages ?? []) {
+    const slide = pptx.addSlide()
+    const typ = srcPage.type ?? 'content'
+    if (typ === 'cover') {
+      drawCover(ctx, slide, srcPage)
+    } else if (typ === 'section') {
+      drawSectionPage(ctx, slide, srcPage)
+    } else {
+      const pl = plansByNo.get(srcPage.page ?? 0)
+      if (!pl) {
+        continue
       }
-      case 'section': {
-        addSectionSlide(pptx, slideSpec)
-        return
-      }
-      case 'closing': {
-        addClosingSlide(pptx, slideSpec)
-        return
-      }
-      case 'table': {
-        const slide = pptx.addSlide()
-        const top = addHeader(slide, slideSpec.title)
-        addTable(slide, slideSpec, top)
-        addFooter(slide, pageNo, deckTitle)
-        if (slideSpec.notes) {
-          slide.addNotes(slideSpec.notes)
+      slide.background = { color: hex(theme.colors.bg) }
+      drawHeader(ctx, slide, pl)
+      for (const mo of pl.modules) {
+        const mod = mo.spec
+        switch (mod.layout ?? 'text') {
+          case 'data_cards':
+            drawDataCards(ctx, slide, mod, mo.x, mo.y, mo.w, mo.h)
+            break
+          case 'table':
+            drawTable(ctx, slide, mod, mo.x, mo.y, mo.w, mo.h)
+            break
+          case 'image':
+            drawImage(ctx, slide, mod, mo.x, mo.y, mo.w, mo.h)
+            break
+          case 'signal_chain':
+            drawSignalChain(ctx, slide, mod, mo.x, mo.y, mo.w, mo.h)
+            break
+          default:
+            drawTextModule(ctx, slide, mod, mo.x, mo.y, mo.w, mo.h)
         }
-        return
       }
-      case 'twoColumn': {
-        const slide = pptx.addSlide()
-        const top = addHeader(slide, slideSpec.title)
-        const gap = 0.5
-        const colW = (CONTENT_W - gap) / 2
-        const sides = [
-          { data: slideSpec.left, x: MARGIN },
-          { data: slideSpec.right, x: MARGIN + colW + gap },
-        ]
-        sides.forEach(({ data, x }) => {
-          if (!data) {
-            return
-          }
-          if (data.heading) {
-            slide.addText(data.heading, {
-              x,
-              y: top,
-              w: colW,
-              h: 0.45,
-              fontFace: FONT,
-              fontSize: 17,
-              bold: true,
-              color: C.accent,
-              valign: 'middle',
-            })
-          }
-          addBullets(slide, data.bullets, top + (data.heading ? 0.55 : 0), { x, w: colW })
-        })
-        addFooter(slide, pageNo, deckTitle)
-        if (slideSpec.notes) {
-          slide.addNotes(slideSpec.notes)
-        }
-        return
-      }
-      default: {
-        const slide = pptx.addSlide()
-        const top = addHeader(slide, slideSpec.title)
-        if (slideSpec.subtitle) {
-          slide.addText(slideSpec.subtitle, {
-            x: MARGIN,
-            y: top - 0.15,
-            w: CONTENT_W,
-            h: 0.4,
-            fontFace: FONT,
-            fontSize: 14,
-            color: C.muted,
-            valign: 'middle',
-          })
-        }
-        addBullets(slide, slideSpec.bullets ?? [], top + (slideSpec.subtitle ? 0.4 : 0))
-        addFooter(slide, pageNo, deckTitle)
-        if (slideSpec.notes) {
-          slide.addNotes(slideSpec.notes)
-        }
+      if (pl.strip) {
+        drawStrip(ctx, slide, pl.strip, pl.stripY ?? 0)
       }
     }
-  })
+    if (srcPage.notes) {
+      slide.addNotes(srcPage.notes)
+    }
+  }
 
   const blob = (await pptx.write({ outputType: 'blob' })) as Blob
   return {
     blob,
-    filename: toFileName(spec.filename ?? spec.title ?? '', '演示文稿', '.pptx'),
+    filename: toFileName(deck.filename ?? deck.title ?? '', '演示文稿', '.pptx'),
+    warnings,
+    pages: plans,
   }
 }

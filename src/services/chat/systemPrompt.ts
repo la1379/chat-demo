@@ -46,7 +46,7 @@ const OFFICE_GUIDE = `
 生成演示文稿用 pptx 标记：
 
 \`\`\`pptx
-{"filename":"季度汇报","title":"2026 年第三季度经营汇报","subtitle":"销售部","slides":[{"layout":"title","title":"2026 年第三季度经营汇报","subtitle":"销售部 · 2026 年 10 月"},{"layout":"bullets","title":"本季度概况","bullets":["销售额同比增长 12%","新客户 38 家"]},{"layout":"table","title":"分月数据","columns":[{"title":"月份","type":"text"},{"title":"销售额","type":"currency"}],"rows":[["7 月",128000],["8 月",156500]]},{"layout":"closing","title":"谢谢"}]}
+{"filename":"季度汇报","deck_title":"2026 年第三季度经营汇报","theme":"navy","pages":[{"page":1,"type":"cover","section":"销售部","title_lines":["2026 年第三季度","经营汇报"],"claim":"销售额同比增长 12%，新客户 38 家","subtitle":"2026 年 10 月"},{"page":2,"type":"content","title":"本季度增长主要来自华东新客户","section":"概况","modules":[{"layout":"data_cards","title":"三个核心指标","items":[{"name":"销售额","value":"156.5","unit":"万","note":"同比 +12%"},{"name":"新客户","value":"38","unit":"家"},{"name":"复购率","value":"63","unit":"%"}]},{"layout":"text","title":"增长来源","blocks":[{"kind":"para_title","text":"华东区"},{"kind":"body","text":"新增 21 家客户，占全部新客户的 55%。"},{"kind":"key","text":"增长集中在一个区域，其余区域基本持平。"}]}],"strip":{"label":"结论","text":"本季度的增长是单点突破，不是全面改善。"}}]}
 \`\`\`
 
 ### 表格字段
