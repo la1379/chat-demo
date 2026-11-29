@@ -431,17 +431,87 @@ export const shiftHue = (hex: string, deltaDegrees: number): string => {
 }
 
 /**
+ * 可选的整体调性调整。
+ *
+ * 为什么必须有这个：只转色相会把饱和度原样带过去 —— 实测品牌橙 FF6900
+ * （sat=1.00）转到 215° 得到 006BFF，那是**电光蓝**，而她说的「商务藏蓝」
+ * 是 sat≈0.53 / light≈0.26。「商务 / 高档 / 沉稳」在色彩学上的真实含义
+ * 就是降饱和 + 压明度，光换色相做不到。
+ */
+export type ToneAdjust = {
+  /** 饱和度乘数；0.60 能把 100% 饱和压到 60% */
+  saturation?: number
+  /** 明度乘数；0.62 让颜色沉下来 */
+  lightness?: number
+}
+
+/** 在一组 HSL 分量上施加调性调整并回 hex。保留纯白/纯黑两极不动 */
+const applyTone = (hex: string, tone: ToneAdjust): string => {
+  const r = parseInt(hex.slice(0, 2), 16) / 255
+  const g = parseInt(hex.slice(2, 4), 16) / 255
+  const b = parseInt(hex.slice(4, 6), 16) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const light = (max + min) / 2
+  let h = 0
+  let s = 0
+  if (max !== min) {
+    const d = max - min
+    s = light > 0.5 ? d / (2 - max - min) : d / (max + min)
+    h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) / 6 : max === g ? ((b - r) / d + 2) / 6 : ((r - g) / d + 4) / 6
+  }
+  const nextS = Math.min(1, Math.max(0, s * (tone.saturation ?? 1)))
+  // 明度相乘会把已经偏暗的颜色压成纯黑，所以对两极做保护
+  const nextL =
+    tone.lightness !== undefined && light > 0.06 && light < 0.94
+      ? light * tone.lightness
+      : light
+  const q = nextL < 0.5 ? nextL * (1 + nextS) : nextL + nextS - nextL * nextS
+  const p = 2 * nextL - q
+  const hue2rgb = (t: number): number => {
+    let tt = t
+    if (tt < 0) {
+      tt += 1
+    }
+    if (tt > 1) {
+      tt -= 1
+    }
+    if (tt < 1 / 6) {
+      return p + (q - p) * 6 * tt
+    }
+    if (tt < 1 / 2) {
+      return q
+    }
+    if (tt < 2 / 3) {
+      return p + (q - p) * (2 / 3 - tt) * 6
+    }
+    return p
+  }
+  const outR = nextS === 0 ? nextL : hue2rgb(h + 1 / 3)
+  const outG = nextS === 0 ? nextL : hue2rgb(h)
+  const outB = nextS === 0 ? nextL : hue2rgb(h - 1 / 3)
+  const toHex = (value: number) =>
+    Math.round(Math.min(1, Math.max(0, value)) * 255)
+      .toString(16)
+      .padStart(2, '0')
+      .toUpperCase()
+  return toHex(outR) + toHex(outG) + toHex(outB)
+}
+
+/**
  * 生成一套「整体换色相」的映射，保留白色与近黑色不动。
  * 背景和文字通常是无彩色的，改它们只会让文件看起来坏掉。
  *
  * @param lockHexes  不参与改动的颜色（如品牌主色），大小写不敏感
  * @param nearHue    若给出，颜色本身的色相已经离它很近时跳过，避免把对的颜色转坏
+ * @param tone       可选的整体调性调整；见 ToneAdjust
  */
 export const buildHueShiftMapping = (
   colors: ColorInfo[],
   deltaDegrees: number,
   lockHexes: string[] = [],
-  nearHue?: number
+  nearHue?: number,
+  tone?: ToneAdjust
 ): ColorMapping => {
   const locked = new Set(lockHexes.map((hex) => hex.replace('#', '').toUpperCase()))
   const mapping: ColorMapping = {}
@@ -463,8 +533,9 @@ export const buildHueShiftMapping = (
       }
     }
     const next = shiftHue(hex, deltaDegrees)
-    if (next !== hex) {
-      mapping[hex] = next
+    const toned = tone ? applyTone(next, tone) : next
+    if (toned !== hex) {
+      mapping[hex] = toned
     }
   }
   return mapping
@@ -478,13 +549,24 @@ export type PalettePreset = {
   label: string
   /** 目标色相（度） */
   hue: number
+  /** 这套预设自带的调性。四个预设都偏「商务/沉稳」，所以统一压饱和压明度 */
+  tone?: ToneAdjust
 }
 
+/**
+ * 「商务系」统一调性。
+ *
+ * 数值是量出来的：真正的商务藏蓝 1F3864 是 sat≈0.53 / light≈0.26，
+ * 而 100% 饱和的橙色只转色相会得到 sat=1.0 / light=0.5（006BFF，电光蓝）。
+ * 0.60 / 0.62 两个乘数能把前者压到接近真实商务色的手感。
+ */
+export const BUSINESS_TONE: ToneAdjust = { saturation: 0.6, lightness: 0.62 }
+
 export const PALETTE_PRESETS: PalettePreset[] = [
-  { id: 'navy', label: '商务藏蓝', hue: 215 },
-  { id: 'teal', label: '沉稳青绿', hue: 180 },
-  { id: 'wine', label: '庄重酒红', hue: 350 },
-  { id: 'slate', label: '中性灰蓝', hue: 205 },
+  { id: 'navy', label: '商务藏蓝', hue: 215, tone: BUSINESS_TONE },
+  { id: 'teal', label: '沉稳青绿', hue: 180, tone: BUSINESS_TONE },
+  { id: 'wine', label: '庄重酒红', hue: 350, tone: BUSINESS_TONE },
+  { id: 'slate', label: '中性灰蓝', hue: 205, tone: { saturation: 0.45, lightness: 0.66 } },
 ]
 
 /**
@@ -495,11 +577,15 @@ export const PALETTE_PRESETS: PalettePreset[] = [
  * 这里按「次数 × 饱和度²」打分，让真正显眼的品牌色胜出。
  *
  * 已经落在目标色相附近的颜色会被跳过：它们本来就对，再转反而转坏。
+ *
+ * @param tone 可选整体调性。不传就只转色相（老行为，保持向后兼容）；
+ *             传 BUSINESS_TONE 才是「商务些」真正该有的效果。
  */
 export const buildPaletteMapping = (
   colors: ColorInfo[],
   targetHue: number,
-  lockHexes: string[] = []
+  lockHexes: string[] = [],
+  tone?: ToneAdjust
 ): ColorMapping => {
   const locked = new Set(lockHexes.map((hex) => hex.replace('#', '').toUpperCase()))
   const candidates = colors
@@ -525,5 +611,5 @@ export const buildPaletteMapping = (
   if (delta < -180) {
     delta += 360
   }
-  return buildHueShiftMapping(colors, delta, lockHexes, targetHue)
+  return buildHueShiftMapping(colors, delta, lockHexes, targetHue, tone)
 }

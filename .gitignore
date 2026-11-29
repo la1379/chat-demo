@@ -24,3 +24,4 @@ verify/dist-layout/
 verify/downloads/
 verify/plan_py.json
 verify/dist-memory/
+verify/dist-palette/

@@ -114,9 +114,11 @@ export const CodeBlock = memo(function CodeBlock({
   if (fileKind) {
     return <FileCard code={code} kind={fileKind} loading={loading} />
   }
-  // 改配色面板：模型在这里放一个 recolor 代码块，就渲染成上传入口
+  // 改配色面板：模型在这里放一个 recolor 代码块，就渲染成上传入口。
+  // 块内可以写一两个词说明她想要的配色（"商务藏蓝"），上传完成后自动套用；
+  // 不写就是普通的上传入口，行为与以前完全一致。
   if (infostring.trim().toLowerCase() === 'recolor') {
-    return <RecolorPanel loading={loading} />
+    return <RecolorPanel loading={loading} hint={code.trim() || undefined} />
   }
   // 图表：模型输出结构化数据，SVG 由前端画
   const chartLang = infostring.trim().toLowerCase()

@@ -11,10 +11,11 @@ import {
   saturationOf,
   THEME_SLOT_LABELS,
 } from '../../services/pptx/recolor.js'
-import type { ColorInfo, ColorMapping, ThemeSlot } from '../../services/pptx/recolor.js'
+import type { ColorInfo, ColorMapping, ThemeSlot, ToneAdjust } from '../../services/pptx/recolor.js'
 import { analyzeMedia, describeMediaRisk } from '../../services/pptx/media.js'
 import type { MediaColorRisk } from '../../services/pptx/media.js'
 import { recolorImages } from '../../services/pptx/imageRecolor.js'
+import { parsePaletteRequest } from '../../services/pptx/paletteRequest.js'
 import { downloadBlob, toFileName } from '../../services/office/spec.js'
 import styles from './RecolorPanel.module.css'
 
@@ -74,10 +75,18 @@ const ColorRow = memo(function ColorRow({
 export const RecolorPanel = memo(function RecolorPanel({
   loading,
   flat = false,
+  hint,
 }: {
   loading?: boolean
   /** 去掉卡片外壳，供弹窗复用 */
   flat?: boolean
+  /**
+   * 从对话里带来的配色意图（「换成商务藏蓝」）。
+   *
+   * 只在**上传完成后**自动套一次，之后所有交互都归用户。
+   * 解析在 paletteRequest.ts 里做，纯本地不用模型 —— 见那里的说明。
+   */
+  hint?: string
 }) {
   const t = useTranslate()
   const [fileName, setFileName] = useState('')
@@ -110,6 +119,26 @@ export const RecolorPanel = memo(function RecolorPanel({
       setMedia(analyzeMedia(data))
       setMapping({})
       setLocked(new Set())
+
+      // 从对话带过来的配色意图在这里兑一次。放在「解析完颜色之后」是因为
+      // buildPaletteMapping 需要先知道文件里有哪些颜色；放在 setColors 之后
+      // 也保证即使这一步失败，文件本身已经正常加载。
+      if (hint) {
+        const request = parsePaletteRequest(hint)
+        if (request.hue === null) {
+          // 没说清颜色就只提示，不瞎猜 —— 猜错会把她的文件染成随机色
+          showToast(`没从「${hint}」里认出颜色，请手动选一个配色`)
+        } else {
+          const next = buildPaletteMapping(found, request.hue, [], request.tone)
+          if (Object.keys(next).length === 0) {
+            showToast('没有找到可调整的颜色（可能都是灰阶或已锁定）')
+          } else {
+            setMapping(next)
+            const preset = PALETTE_PRESETS.find((p) => p.id === request.presetId)
+            showToast(`已按你说的应用「${preset?.label ?? request.matched}」配色，可继续微调`)
+          }
+        }
+      }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error))
     } finally {
@@ -118,8 +147,8 @@ export const RecolorPanel = memo(function RecolorPanel({
   }
 
   /** 应用预设配色；锁定的颜色不参与 */
-  const applyPreset = (targetHue: number) => {
-    const next = buildPaletteMapping(colors, targetHue, Array.from(locked))
+  const applyPreset = (targetHue: number, tone?: ToneAdjust) => {
+    const next = buildPaletteMapping(colors, targetHue, Array.from(locked), tone)
     if (Object.keys(next).length === 0) {
       showToast('没有找到可调整的颜色')
       return
@@ -312,7 +341,7 @@ export const RecolorPanel = memo(function RecolorPanel({
             key={preset.id}
             type="button"
             className={styles.preset}
-            onClick={() => applyPreset(preset.hue)}
+            onClick={() => applyPreset(preset.hue, preset.tone)}
           >
             {preset.label}
           </button>
