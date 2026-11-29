@@ -751,7 +751,40 @@ export type BuildDeckResult = {
  *
  * 每一次需要都重新排一遍，不一次删到底。
  */
+/**
+ * 完全没有可见内容的模块：没有 blocks、没有 items、没有 headers、没有图。
+ * 它们占高度却什么都不画（模型写了个非法 layout 时会这样），
+ * 是最该先删的东西 —— 删掉不影响任何信息。
+ */
+const isEmptyModule = (m: ModuleSpec): boolean =>
+  (m.blocks?.length ?? 0) === 0 &&
+  (m.items?.length ?? 0) === 0 &&
+  (m.headers?.length ?? 0) === 0 &&
+  (m.chain?.length ?? 0) === 0 &&
+  !m.src
+
 const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; note: string | null } }[] = [
+  {
+    // 第一优先：删掉什么都没画的空模块，零信息损失
+    name: 'emptyModules',
+    apply: (deck) => {
+      let removed = 0
+      const pages = (deck.pages ?? []).map((page) => {
+        const kept = (page.modules ?? []).filter((m) => {
+          if (isEmptyModule(m)) {
+            removed += 1
+            return false
+          }
+          return true
+        })
+        return { ...page, modules: kept }
+      })
+      return {
+        deck: { ...deck, pages },
+        note: removed > 0 ? `删掉了 ${removed} 个没有任何内容的模块` : null,
+      }
+    },
+  },
   {
     name: 'moduleTitles',
     apply: (deck) => ({
@@ -822,6 +855,34 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
     },
   },
   {
+    // desc 是「给追问用的补充」，tag 是定位标签 —— 都比正文轻，
+    // 放不下时先牺牲它们，正文与结论保留
+    name: 'lightBlocks',
+    apply: (deck) => {
+      let dropped = 0
+      const pages = (deck.pages ?? []).map((page) => ({
+        ...page,
+        modules: page.modules?.map((m) => {
+          if (m.layout !== 'text' || !m.blocks) {
+            return m
+          }
+          const kept = m.blocks.filter((b) => {
+            const drop = b.kind === 'desc' || b.kind === 'tag'
+            if (drop) {
+              dropped += 1
+            }
+            return !drop
+          })
+          return { ...m, blocks: kept }
+        }),
+      }))
+      return {
+        deck: { ...deck, pages },
+        note: dropped > 0 ? `去掉了 ${dropped} 条补充说明与标签，正文和结论保留` : null,
+      }
+    },
+  },
+  {
     name: 'strip',
     apply: (deck) => ({
       deck: { ...deck, pages: (deck.pages ?? []).map((p) => ({ ...p, strip: undefined })) },
@@ -834,7 +895,7 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
  * 依次尝试精简步骤，直到能放下为止。
  * 每步之后都重新 plan，能放下就立刻停 —— 不要一路删到底。
  */
-const shrinkToFit = (deck: DeckSpec, T: Theme): { plans: ReturnType<typeof planDeck>; deck: DeckSpec; notes: string[] } => {
+export const shrinkToFit = (deck: DeckSpec, T: Theme): { plans: ReturnType<typeof planDeck>; deck: DeckSpec; notes: string[] } => {
   const notes: string[] = []
   let current = deck
   let lastError: unknown = null
@@ -862,24 +923,34 @@ const shrinkToFit = (deck: DeckSpec, T: Theme): { plans: ReturnType<typeof planD
   throw lastError ?? new Error('内容放不下，且已无可精简的内容')
 }
 
-export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
-  const T = getTheme(deck.theme, deck.scale)
-  let working = deck
-  let shrinkNotes: string[] = []
-  let planned
+/**
+ * 把「放不下」处理掉，得到一份能用的排版结果。
+ *
+ * **预览与下载都必须走这个函数**：两处各自 planDeck 的话，预览会因为
+ * 没精简而报「放不下」，下载却因为精简过而成功 —— 同一个卡片上出现
+ * 两个互相矛盾的结论（实测就出现过）。
+ */
+export const fitDeck = (
+  deck: DeckSpec,
+  T: Theme
+): { plans: ReturnType<typeof planDeck>; deck: DeckSpec; notes: string[] } => {
   try {
-    planned = planDeck(working, T)
+    return { plans: planDeck(deck, T), deck, notes: [] }
   } catch (error) {
     if (!(error instanceof FitError)) {
       throw error
     }
-    // 放不下：按损失从小到大逐级精简，能放下就停，不一路删到底
-    const fitted = shrinkToFit(working, T)
-    working = fitted.deck
-    shrinkNotes = fitted.notes
-    planned = fitted.plans
+    return shrinkToFit(deck, T)
   }
-  const { plans, warnings, theme } = planned
+}
+
+export const buildDeck = async (deck: DeckSpec): Promise<BuildDeckResult> => {
+  const T = getTheme(deck.theme, deck.scale)
+  // 与预览共用同一条「放不下就精简」的路径
+  const fitted = fitDeck(deck, T)
+  const working = fitted.deck
+  const shrinkNotes = fitted.notes
+  const { plans, warnings, theme } = fitted.plans
 
   const pptx = new PptxGenJS()
   pptx.defineLayout({ name: 'CUSTOM_16x9', width: 13.333, height: 7.5 })

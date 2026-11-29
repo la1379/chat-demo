@@ -1,9 +1,11 @@
 import { useTranslate } from '../../i18n/index.js'
 import { memo, useMemo, useState } from 'react'
 import { showToast } from '../base/toastState.js'
-import { buildDeck } from '../../services/office/deck.js'
+import { buildDeck, fitDeck } from '../../services/office/deck.js'
 import { buildWorkbook } from '../../services/office/workbook.js'
 import { downloadBlob, parseDeckSpec, parseWorkbookSpec } from '../../services/office/spec.js'
+import { getTheme } from '../../services/office/theme.js'
+import { buildPreview, PREVIEW_SCALE } from '../../services/office/preview.js'
 import type { Column, DeckSpec, WorkbookSpec } from '../../services/office/spec.js'
 import styles from './FileCard.module.css'
 
@@ -105,37 +107,100 @@ const WorkbookPreview = memo(function WorkbookPreview({ spec }: { spec: Workbook
   )
 })
 
+/**
+ * 幻灯片版面预览。
+ *
+ * 之前这里只列「第几页 · 标题 · N 个模块」—— 那其实是目录，不是预览：
+ * 她看不到「这页下半页是不是空的」「图和表哪边宽」。
+ *
+ * 现在用 `layout.ts` 算出的矩形直接画缩略图。因为预览与下载共用同一套排版结果，
+ * 留白、比例、层次与实际 pptx 一致，差别只在字体渲染与图片位（显示占位框）。
+ *
+ * 为什么不做「真渲染」：PPTX 是二进制 OOXML，浏览器里没有排版引擎，
+ * 纯前端把真文档渲染成图做不到；Gamma 那种「所见即所得」是因为它的交付物
+ * 本来就是 HTML，PPTX 只是导出物。
+ */
 const DeckPreview = memo(function DeckPreview({ spec }: { spec: DeckSpec }) {
-  const pages = spec.pages ?? []
+  const [failed, setFailed] = useState<string | null>(null)
+  const preview = useMemo(() => {
+    if (!spec.pages?.length) {
+      return []
+    }
+    try {
+      // 走与下载同一条路径：放不下时同样会自动精简，两边结论一致
+      const fitted = fitDeck(spec, getTheme(spec.theme, spec.scale))
+      return buildPreview(fitted.plans.plans, spec.theme)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : String(error))
+      return []
+    }
+  }, [spec])
+
+  if (failed) {
+    return (
+      <div className={styles.previewFailed}>
+        <strong>这一版放不下，算不出预览</strong>
+        <span>{failed}</span>
+      </div>
+    )
+  }
+  if (!preview.length) {
+    return <div className={styles.previewEmpty}>没有可预览的页面</div>
+  }
+
   return (
-    <ol className={styles.slideList}>
-      {pages.map((page, index) => {
-        const mods = page.modules ?? []
-        const count = (k: string): number =>
-          mods.reduce((n, m) => n + ((m.layout ?? 'text') === k ? 1 : 0), 0)
-        const tableCount = count('table')
-        const cards = mods.reduce((n, m) => n + (m.items?.length ?? 0), 0)
-        return (
-          <li key={index} className={styles.slideItem}>
-            <span className={styles.slideNo}>{page.page ?? index + 1}</span>
-            <span className={styles.slideTitle}>
-              {page.title || page.claim || page.titleLines?.join(' ') || '（无标题页）'}
-            </span>
-            {page.type && page.type !== 'content' ? (
-              <span className={styles.slideMeta}>
-                {page.type === 'cover' ? '封面' : page.type === 'section' ? '章节页' : page.type}
-              </span>
-            ) : null}
-            {mods.length > 0 ? (
-              <span className={styles.slideMeta}>{mods.length} 个模块</span>
-            ) : null}
-            {tableCount > 0 ? <span className={styles.slideMeta}>表格</span> : null}
-            {cards > 0 ? <span className={styles.slideMeta}>{cards} 张数据卡</span> : null}
-            {page.strip ? <span className={styles.slideMeta}>结论条</span> : null}
-          </li>
-        )
-      })}
-    </ol>
+    <div className={styles.previewList}>
+      {preview.map((pg) => (
+        <figure key={pg.page} className={styles.previewItem}>
+          <div
+            className={styles.previewCanvas}
+            style={{ width: pg.width, height: pg.height }}
+            role="img"
+            aria-label={`第 ${pg.page} 页预览：${pg.title || ''}`}
+          >
+            {pg.els.map((el, i) =>
+              el.type === 'rect' ? (
+                <span
+                  key={i}
+                  className={styles.previewRect}
+                  style={{
+                    left: el.x * PREVIEW_SCALE,
+                    top: el.y * PREVIEW_SCALE,
+                    width: Math.max(0, el.w * PREVIEW_SCALE),
+                    height: Math.max(0, el.h * PREVIEW_SCALE),
+                    background: el.fill ?? 'transparent',
+                    border: el.stroke ? `1px solid ${el.stroke}` : undefined,
+                    borderRadius: (el.radius ?? 0) * PREVIEW_SCALE,
+                  }}
+                />
+              ) : (
+                <span
+                  key={i}
+                  className={styles.previewText}
+                  style={{
+                    left: el.x * PREVIEW_SCALE,
+                    top: el.y * PREVIEW_SCALE,
+                    width: Math.max(0, el.w * PREVIEW_SCALE),
+                    height: Math.max(0, el.h * PREVIEW_SCALE),
+                    fontSize: el.size,
+                    color: el.color,
+                    fontWeight: el.bold ? 600 : 400,
+                    textAlign: el.align ?? 'left',
+                    justifyContent:
+                      el.valign === 'middle' ? 'center' : el.valign === 'bottom' ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  {el.text}
+                </span>
+              )
+            )}
+          </div>
+          <figcaption className={styles.previewCaption}>
+            第 {pg.page} 页 · {pg.title || '（无标题）'}
+          </figcaption>
+        </figure>
+      ))}
+    </div>
   )
 })
 

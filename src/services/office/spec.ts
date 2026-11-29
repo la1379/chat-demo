@@ -349,6 +349,12 @@ const normalizeModuleLayout = (value: unknown): ModuleLayout => {
   if (/表格|table/.test(zh)) {
     return 'table'
   }
+  // 图表不是合法的模块 layout（只有 text / data_cards / table / image / signal_chain）。
+  // 模型常把 chart 写进来，它没有 blocks 也没有 rows，会被当成空 text 模块：
+  // 占高度、什么都不画，还会把整页挤到放不下。当成 image 处理（图位 + 图注）。
+  if (/chart|图表|走势图|折线|柱状|饼图/i.test(zh)) {
+    return 'image'
+  }
   if (/图|image|photo/.test(zh)) {
     return 'image'
   }
