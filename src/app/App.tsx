@@ -74,7 +74,9 @@ export const App = () => {
                   ? 'memoryRejectedClient'
                   : rejected.reason === 'storage'
                     ? 'memorySaveFailed'
-                    : 'memoryRejectedMoney',
+                    : rejected.reason === 'oneshot'
+                      ? 'memoryRejectedOneshot'
+                      : 'memoryRejectedMoney',
             type: 'error',
           })
         } else if (added[0]) {

@@ -100,7 +100,8 @@ def main():
                 "C6 记忆排在 OFFICE_GUIDE 之前",
                 0 <= system.find("商务藏蓝") < system.find("改 PPT 配色"),
             )
-            check("C7 记忆段有标题", "她之前说过的" in system)
+            check("C7 记忆段有标题", "她之前提过的" in system)
+            check("C7b 提示词把相关性判断交给模型", "不要套用" in system)
             check(
                 "C8 只发本地事实，没有夹带其它东西",
                 "sk-test" not in system and "chat-demo:" not in system,

@@ -124,7 +124,7 @@ export type SessionSummary = Pick<Session, 'id' | 'title' | 'createdAt' | 'updat
 /**
  * 一条跨会话记忆。
  *
- * 为什么 key 和 value 分开：同一主题（例如「配色偏好」）只会保留最新一条，
+ * 为什么 key 和 value 分开：同一主题（例如「配色偏好」）只保留最新一条，
  * 靠 key 覆盖而不是不断追加 —— 否则说得越多、提示词越长、还互相矛盾。
  * sourceSessionId 指向提炼出这条的那次会话，面板上要能点回去看原话。
  */
@@ -134,7 +134,24 @@ export type MemoryFact = {
   value: string
   sourceSessionId: string
   updatedAt: number
+  /**
+   * 被覆盖掉的历史值，新的在前，最多 3 条。
+   *
+   * 为什么要有：同主题覆盖会把真偏好冲掉 —— 她说过「以后都用商务藏蓝」，
+   * 后来一句「以后标题都用红色」就把这条盖没了，面板上再也看不到。
+   * 有 history 才能「上一条是什么」并一键恢复，覆盖也不再是不可逆的。
+   * 旧版本（DB_VERSION 12）写进去的记录没有这个字段，读的时候按空数组处理。
+   */
+  history?: MemoryHistoryEntry[]
 }
+
+export type MemoryHistoryEntry = {
+  value: string
+  updatedAt: number
+}
+
+/** history 最多保留几条；太长会让面板与提示词都变吵 */
+export const MEMORY_HISTORY_LIMIT = 3
 
 
 /** 显式提取字段，避免将完整会话的消息带进列表。 */

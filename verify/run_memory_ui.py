@@ -30,8 +30,9 @@ async ([sid, mid]) => {
   const session = { id: sid, title: '十月的辅料采购汇报', createdAt: now, updatedAt: now,
                     messages: [], rootMessageId: null }
   const summary = { id: sid, title: session.title, createdAt: now, updatedAt: now, fileIds: [] }
-  const fact = { id: mid, key: '配色偏好', value: '以后汇报都用商务藏蓝做配色',
-                 sourceSessionId: sid, updatedAt: now }
+  const fact = { id: mid, key: '配色偏好', value: '商务藏蓝做配色',
+                 sourceSessionId: sid, updatedAt: now,
+                 history: [{ value: '用深海蓝', updatedAt: now - 86400000 }] }
   await new Promise((resolve, reject) => {
     const tx = db.transaction(['sessions', 'sessionSummaries', 'memories'], 'readwrite')
     tx.objectStore('sessions').put(session)
@@ -120,6 +121,21 @@ def main():
         dismiss_settings(page)
         open_panel(page)
         check("U10 刷新后条目还在", "商务藏蓝" in page.get_by_role("dialog").inner_text())
+        panel = page.get_by_role("dialog").inner_text()
+        check("U10b 被覆盖过的显示「上一条」", re.search(r"上一条：用深海蓝（\d{4}-\d{2}-\d{2} \d{2}:\d{2}）", panel) is not None,
+              [l for l in panel.splitlines() if "上一条" in l])
+        page.get_by_role("button", name="恢复").first.click()
+        page.wait_for_timeout(600)
+        # 只看「当前值」那一行：恢复之后「上一条」正好是被换下来的旧值，
+        # 断言「整块面板不含旧值」会必然失败（写错过一次）。
+        # 也别用 p:first —— 面板第一段是提示语。按值的 class 定位。
+        current = page.locator("[role=dialog] p[class*=value]").first.inner_text()
+        panel = page.get_by_role("dialog").inner_text()
+        check("U10c 点恢复后当前值变成上一条", "深海蓝" in current, f"current={current!r}")
+        check("U10d 恢复后仍能再恢复（反悔链没断）", page.get_by_role("button", name="恢复").count() > 0)
+        check("U10e 换下来的值进了「上一条」", "商务藏蓝做配色" in panel,
+              [l for l in panel.splitlines() if "上一条" in l])
+        page.screenshot(path=SHOTS / "memory-02b-restored.png", full_page=True)
 
         # 6. 删除
         page.get_by_label("不再记住这条").first.click()

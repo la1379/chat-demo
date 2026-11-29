@@ -249,5 +249,9 @@ export const en = {
   memoryRejectedMoney:
     'Not saved: it mentions an amount. Say "remember this…" if you really want it kept.',
   memorySaveFailed: 'Could not save this locally, so it will not take effect.',
-  memoryPanelTitle: 'What she said before ({count})',
+  memoryPanelTitle: 'What she mentioned before ({count})',
+  memoryPrevious: 'Previous: {value} ({time})',
+  memoryRestore: 'Restore',
+  memoryRestored: 'Restored to: {value}',
+  memoryRejectedOneshot: 'Not saved: "page 2 / this one / change it to" is a one-off request, not a lasting preference.',
 } satisfies Record<keyof typeof zh, string>

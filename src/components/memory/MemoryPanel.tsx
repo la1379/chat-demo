@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { formatDate } from '../../utils/format.js'
 import { reportStorageError } from '../../services/chat/db.js'
-import { forgetAll, forgetFact, loadFacts } from '../../services/chat/memory.js'
+import { forgetAll, forgetFact, loadFacts, restoreMemory } from '../../services/chat/memory.js'
 import { selectSession, useChatStore } from '../../services/chat/store.js'
 import type { MemoryFact } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
@@ -50,6 +50,25 @@ export const MemoryPanel = () => {
       .then(() => {
         setFacts((current) => (current ?? []).filter((item) => item.id !== fact.id))
         showToast(t('memoryDeleted'))
+      })
+      .catch(() => showToast(t('memorySaveFailed')))
+  }
+
+  /**
+   * 恢复上一版。
+   *
+   * 读回库里的最新状态而不是拿本地对象改：restore 会把当前值也推进 history，
+   * 界面必须显示这条新产生的历史，否则「再恢复一次」的入口就断了。
+   */
+  const restore = (fact: MemoryFact) => {
+    void restoreMemory(fact.id)
+      .then((updated) => {
+        if (updated) {
+          setFacts((current) =>
+            (current ?? []).map((item) => (item.id === updated.id ? updated : item))
+          )
+          showToast(t('memoryRestored', { value: updated.value }))
+        }
       })
       .catch(() => showToast(t('memorySaveFailed')))
   }
@@ -128,6 +147,23 @@ export const MemoryPanel = () => {
                     />
                   </div>
                   <p className={styles.value}>{fact.value}</p>
+                  {fact.history?.length ? (
+                    <p className={styles.previous}>
+                      <span className={styles.previousText}>
+                        {t('memoryPrevious', {
+                          value: fact.history[0].value,
+                          time: timeText(fact.history[0].updatedAt),
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.restore}
+                        onClick={() => restore(fact)}
+                      >
+                        {t('memoryRestore')}
+                      </button>
+                    </p>
+                  ) : null}
                   <p className={styles.meta}>
                     <span>{t('memorySavedAt', { time: timeText(fact.updatedAt) })}</span>
                     <span className={styles.dot}>·</span>

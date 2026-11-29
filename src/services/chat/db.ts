@@ -1,8 +1,14 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { toSessionSummary, type MemoryFact, type Session, type SessionSummary } from './types.js'
+import {
+  MEMORY_HISTORY_LIMIT,
+  toSessionSummary,
+  type MemoryFact,
+  type Session,
+  type SessionSummary,
+} from './types.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
-const DB_VERSION = 12
+const DB_VERSION = 13
 
 /** 文件原件按附件的本地 id 存储，所有引用同一 id 的消息共用一份；用于缩略图、打开查看，以及没有 serverId 时补传。 */
 export type StoredFile = {
@@ -77,6 +83,9 @@ const getDB = () =>
       if (!memories.indexNames.contains('key')) {
         memories.createIndex('key', 'key')
       }
+      // 13 版给记忆加了 history（被覆盖的旧值）。这里不逐条迁移：
+      // 旧记录读出时按「没有 history」处理，第一次被覆盖时自然补上。
+      // 理由是没有 history 和 history=[] 语义完全一样，逐条改写反而多一次风险。
     },
   }).catch((error: unknown) => {
     // 打开失败后允许界面重试，避免一直复用已拒绝的 Promise。
@@ -280,15 +289,32 @@ export const reportStorageError = (action: string) => (error: unknown) => {
   console.error(`[storage] ${action} failed`, error)
 }
 
-/** 按更新时间倒序；判断提示词与面板都按这个顺序展示 */
+/**
+ * 按更新时间倒序；判断提示词与面板都按这个顺序展示。
+ *
+ * 12 版写进去的记录没有 history 字段，这里统一补成空数组：
+ * 语义上「没有历史」和「历史为空」是一回事，在读取侧归一化，
+ * 面板与提示词就不用到处判 undefined。
+ */
 export const loadMemories = async (): Promise<MemoryFact[]> =>
-  (await (await getDB()).getAll('memories')).sort((a, b) => b.updatedAt - a.updatedAt)
+  (await (await getDB()).getAll('memories'))
+    .map((fact) => ({ ...fact, history: fact.history ?? [] }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+
+/** 旧值推进 history 并截断到上限；新值放最前面，所以面板上「上一条」就是 history[0] */
+const pushHistory = (record: MemoryFact, value: string, updatedAt: number): MemoryFact => ({
+  ...record,
+  history: [{ value, updatedAt }, ...(record.history ?? [])].slice(0, MEMORY_HISTORY_LIMIT),
+})
 
 /**
  * 写入一条记忆，同 key 覆盖。
  *
  * 读和写在同一个事务里：两个会话几乎同时提炼出同一主题时，
  * 分开做会各写一条，留下面板上两份互相矛盾的「配色偏好」。
+ *
+ * 覆盖前把当前值推进 history —— 覆盖不该是不可逆的：她换了个说法之后
+ * 想回到原来那条，得有条路走。旧版记录没有 history 字段，这里按空数组接。
  */
 export const saveMemory = async (fact: MemoryFact): Promise<MemoryFact> => {
   const tx = (await getDB()).transaction('memories', 'readwrite')
@@ -296,8 +322,10 @@ export const saveMemory = async (fact: MemoryFact): Promise<MemoryFact> => {
   await Promise.all([
     (async () => {
       try {
-        const existing = await store.index('key').get(fact.key)
-        const record = existing ? { ...fact, id: existing.id } : fact
+        const existing = (await store.index('key').get(fact.key)) as MemoryFact | undefined
+        const record = existing
+          ? { ...pushHistory(existing, existing.value, existing.updatedAt), ...fact, id: existing.id }
+          : fact
         await store.put(record)
         fact = record
       } catch (error) {
@@ -308,6 +336,41 @@ export const saveMemory = async (fact: MemoryFact): Promise<MemoryFact> => {
     tx.done,
   ])
   return fact
+}
+
+/**
+ * 把 history[0] 恢复成当前值。
+ *
+ * 走和覆盖同一条路：当前值推进 history，所以「恢复」本身也能被再恢复，
+ * 形成一条可以来回的反悔链，而不是单向的撤销。
+ */
+export const restoreMemoryValue = async (id: string): Promise<MemoryFact | undefined> => {
+  const tx = (await getDB()).transaction('memories', 'readwrite')
+  const store = tx.objectStore('memories')
+  let result: MemoryFact | undefined
+  await Promise.all([
+    (async () => {
+      try {
+        const existing = (await store.get(id)) as MemoryFact | undefined
+        const previous = existing?.history?.[0]
+        if (!existing || !previous) {
+          result = existing
+          return
+        }
+        result = {
+          ...pushHistory(existing, existing.value, existing.updatedAt),
+          value: previous.value,
+          updatedAt: Date.now(),
+        }
+        await store.put(result)
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+  return result
 }
 
 export const deleteMemory = async (id: string): Promise<void> => {
