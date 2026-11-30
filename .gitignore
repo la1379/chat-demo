@@ -26,3 +26,5 @@ verify/plan_py.json
 verify/dist-memory/
 verify/dist-palette/
 verify/dist-spec/
+verify/dist-text/
+verify/text-work/
