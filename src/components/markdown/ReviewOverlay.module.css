@@ -1,0 +1,86 @@
+/*
+  批注台浮层：几乎占满屏幕，让它内部的框选/缩放有足够空间。
+  层级 860 —— 高于预览浮窗（850），低于菜单（900）。
+*/
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 860;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  background: rgb(0 0 0 / 50%);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(1400px, 100%);
+  height: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-shadow-lv3);
+}
+
+.header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.hint {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: #fafafa;
+}
+
+.empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 14px;
+}
+
+@media not all and (min-width: 768px) {
+  .mask {
+    padding: 0;
+  }
+
+  .panel {
+    border-radius: 0;
+  }
+
+  .hint {
+    display: none;
+  }
+}
