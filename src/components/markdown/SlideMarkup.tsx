@@ -6,6 +6,11 @@ import { SlideView } from './SlideView.js'
 import type { PagePreview } from '../../services/office/preview.js'
 import styles from './SlideMarkup.module.css'
 
+/** 批注台的一页：要么是我们生成的版面元素，要么是她截图上传的图片 */
+export type MarkupPage =
+  | { kind: 'layout'; page: number; title: string; els: PagePreview['els']; width: number; height: number }
+  | { kind: 'image'; page: number; title: string; src: string; width: number; height: number }
+
 /** 一条批注：在某一页的某个矩形区域上写的一句话 */
 export type Markup = {
   /** 页号（1 起，对应 PagePreview.page） */
@@ -39,7 +44,7 @@ export const SlideMarkup = ({
   onExport,
 }: {
   open: boolean
-  pages: PagePreview[]
+  pages: MarkupPage[]
   title: string
   onClose: () => void
   onExport: (marks: Markup[]) => void
@@ -51,8 +56,18 @@ export const SlideMarkup = ({
   const [draft, setDraft] = useState('')
   const stageRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
+  /*
+   * 她拖进来的截图。为什么需要这个：
+   *   纯静态网页没有渲染引擎，pptx 无法在浏览器里画出来。
+   *   而她电脑上的 WPS/PowerPoint 渲染得比任何前端库都准 ——
+   *   所以让她截图拖进来，等于把渲染外包给最合适的那一个软件。
+   */
+  const [dropped, setDropped] = useState<MarkupPage[]>([])
+  const [dragOver, setDragOver] = useState(false)
 
-  const page = pages[index]
+  const allPages = [...pages, ...dropped]
+  const page = allPages[index]
+
 
   // 自适应缩放：画布宽度撑满容器（留 48px 边距）
   useEffect(() => {
@@ -75,6 +90,66 @@ export const SlideMarkup = ({
     }
     return () => ro.disconnect()
   }, [open, page])
+
+  /**
+   * 把她拖进来的图片读成页面。
+   *
+   * 为什么要读 naturalWidth/Height：批注框的坐标必须落在**原始像素**上，
+   * 否则窗口一缩放，框就跟内容对不上了。
+   */
+  const addImages = useCallback(async (files: File[]) => {
+    const next: MarkupPage[] = []
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) {
+        continue
+      }
+      const url = URL.createObjectURL(f)
+      const dim = await new Promise<{ w: number; h: number }>((resolve) => {
+        const img = new Image()
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
+        img.onerror = () => resolve({ w: 1600, h: 900 })
+        img.src = url
+      })
+      next.push({
+        kind: 'image',
+        page: 0, // 下面统一重编号
+        title: f.name.replace(/\.[^.]+$/, ''),
+        src: url,
+        width: dim.w,
+        height: dim.h,
+      })
+    }
+    if (next.length === 0) {
+      return
+    }
+    setDropped((prev) => {
+      const merged = [...prev, ...next]
+      // 页号统一按顺序重排：她拖的顺序就是显示顺序
+      const base = pages.length
+      merged.forEach((p, i) => {
+        p.page = base + i + 1
+      })
+      return merged
+    })
+    // 跳到第一张新图
+    setIndex(pages.length)
+  }, [pages.length])
+
+  // Ctrl+V 粘贴图片（比拖拽更顺手：截图后直接按 Ctrl+V）
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'))
+      if (files.length > 0) {
+        e.preventDefault()
+        void addImages(files)
+      }
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [open, addImages])
 
   /* ---------------- 拖框 ---------------- */
 
@@ -125,7 +200,9 @@ export const SlideMarkup = ({
       return
     }
     // 把框里被圈住的文字找出来（按元素中心点是否落在框内）
-    const texts = page.els
+    // 图片页没有结构化文字，留给人工描述
+    const els = page.kind === 'layout' ? page.els : []
+    const texts = els
       .filter((el) => {
         if (!el.text) {
           return false
@@ -156,7 +233,7 @@ export const SlideMarkup = ({
 
   /* ---------------- 渲染 ---------------- */
 
-  if (!open || !page) {
+  if (!open) {
     return null
   }
 
@@ -169,7 +246,7 @@ export const SlideMarkup = ({
       }
     : null
 
-  const pageMarks = marks.filter((m) => m.page === page.page)
+  const pageMarks = page ? marks.filter((m) => m.page === page.page) : []
 
   return createPortal(
     <div className={styles.mask} role="presentation">
@@ -197,7 +274,7 @@ export const SlideMarkup = ({
           {/* 左侧：页列表 + 已标记条目 */}
           <aside className={styles.side}>
             <div className={styles.pageList}>
-              {pages.map((p, i) => (
+              {allPages.map((p, i) => (
                 <button
                   key={p.page}
                   type="button"
@@ -214,6 +291,21 @@ export const SlideMarkup = ({
                 </button>
               ))}
             </div>
+            <label className={styles.dropHint}>
+              把自己的 PPT 截图拖进来（也可以 Ctrl+V 粘贴）
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? [])
+                  void addImages(files)
+                  e.target.value = ''
+                }}
+              />
+              <span className={styles.dropBtn}>选图片</span>
+            </label>
             <div className={styles.markList}>
               {marks.length === 0 ? (
                 <p className={styles.empty}>还没有意见。在右边的页面上拖一个框试试。</p>
@@ -239,21 +331,72 @@ export const SlideMarkup = ({
           {/* 右侧：画布 + 框选层 */}
           <div
             ref={stageRef}
-            className={styles.stage}
+            className={dragOver ? `${styles.stage} ${styles.stageOver}` : styles.stage}
             onMouseDown={onDown}
             onMouseMove={onMove}
             onMouseUp={onUp}
             onMouseLeave={onUp}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault()
+                setDragOver(true)
+              }
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragOver(false)
+              void addImages(Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/')))
+            }}
             role="presentation"
           >
+            {/* 一页都没进来时，给一个明确的拖图入口 —— 空画布会让人以为坏了 */}
+            {!page ? (
+              <div className={styles.emptyStage}>
+                <p className={styles.emptyTitle}>把你的 PPT 截图拖到这里</p>
+                <p className={styles.emptyHint}>
+                  在 PowerPoint 或 WPS 里打开你的 PPT，截图（或另存为图片），拖进来。
+                  也可以在截图后直接按 Ctrl+V 粘贴。
+                </p>
+                <label className={styles.emptyBtn}>
+                  选图片
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? [])
+                      void addImages(files)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              </div>
+            ) : null}
             <div data-canvas style={{ position: 'relative' }}>
-              <SlideView
-                els={page.els}
-                width={page.width}
-                height={page.height}
-                scale={scale}
-                label={`第 ${page.page} 页`}
-              />
+              {/* 两个分支都必须在 page 存在时才渲染：空状态下 page 是 undefined */}
+              {page && page.kind === 'layout' ? (
+                <SlideView
+                  els={page.els}
+                  width={page.width}
+                  height={page.height}
+                  scale={scale}
+                  label={`第 ${page.page} 页`}
+                />
+              ) : null}
+              {page && page.kind === 'image' ? (
+                <img
+                  src={page.src}
+                  alt={`第 ${page.page} 页`}
+                  draggable={false}
+                  style={{
+                    display: 'block',
+                    width: page.width * scale,
+                    height: page.height * scale,
+                  }}
+                />
+              ) : null}
               {/* 已有的批注框 */}
               {pageMarks.map((m, i) => (
                 <span
@@ -294,7 +437,7 @@ export const SlideMarkup = ({
                   }}
                 />
               ) : null}
-              {pending ? (
+              {pending && page ? (
                 <div
                   className={styles.editor}
                   style={{

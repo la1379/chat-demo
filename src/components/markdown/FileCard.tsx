@@ -5,7 +5,7 @@ import { buildDeck } from '../../services/office/deck.js'
 import { buildWorkbook } from '../../services/office/workbook.js'
 import { downloadBlob, parseDeckSpec, parseWorkbookSpec } from '../../services/office/spec.js'
 import { openPptPreview } from './pptPreviewState.js'
-import { SlideMarkup, type Markup } from './SlideMarkup.js'
+import { SlideMarkup, type Markup, type MarkupPage } from './SlideMarkup.js'
 import { setDraftText } from '../../services/chat/drafts.js'
 import { useChatStore } from '../../services/chat/store.js'
 import type { PagePreview } from '../../services/office/preview.js'
@@ -136,7 +136,7 @@ export const FileCard = memo(function FileCard({
   const [failure, setFailure] = useState<string | null>(null)
   // 批注台：把每页的版面元素渲染出来，让她拖框写意见
   const [markupOpen, setMarkupOpen] = useState(false)
-  const [previewPages, setPreviewPages] = useState<PagePreview[]>([])
+  const [previewPages, setPreviewPages] = useState<MarkupPage[]>([])
 
   const parsed = useMemo(() => {
     // 流式过程中 JSON 必然不完整，不做无谓解析
@@ -265,7 +265,9 @@ export const FileCard = memo(function FileCard({
                       spec.theme
                     )[0],
                   }))
-                const all = [...extras, ...preview].sort((a, b) => a.page - b.page)
+                const all: MarkupPage[] = [...extras, ...preview]
+                  .sort((a, b) => a.page - b.page)
+                  .map((p) => ({ kind: 'layout' as const, ...p }))
                 if (all.length === 0) {
                   showToast('这份演示文稿没有可批注的页面')
                   return

@@ -4,6 +4,7 @@ import { setDraftText } from '../../services/chat/drafts.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
 import { IconDataOutline16, IconDocOutline16, IconMailOutline16 } from '../base/icons.js'
 import { MobileHeader } from './MobileHeader.js'
+import { ReviewEntry } from './ReviewEntry.js'
 import styles from './Welcome.module.css'
 
 /**
@@ -54,6 +55,8 @@ export const Welcome = () => {
             <IconMailOutline16 />
             {t('welcomeEntryMail')}
           </button>
+          {/* 改自己的 PPT —— 她的真实场景，不是从零生成 */}
+          <ReviewEntry />
         </div>
         {isMobile ? <div className={styles.caveat}>{t('contentCaveat')}</div> : null}
       </div>
