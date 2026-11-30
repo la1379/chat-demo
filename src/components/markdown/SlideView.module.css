@@ -20,9 +20,20 @@
 .text {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /*
+   * 不用 overflow:hidden —— 高度由 minHeight 兜底、内容多了向下长，
+   * 裁切会把最后一行切掉一半（实测封面 claim 反复被裁）。
+   * 相邻元素的重叠风险由 layout.ts 预留的间距承担。
+   */
+  overflow: visible;
   line-height: 1.3;
   white-space: pre-wrap;
   word-break: break-word;
+  /*
+   * 中文排版：行首禁则标点。不加的话「42.6 万元，」可能把「元，」甩到下一行，
+   * 看起来像断错了词（实测封面出现「本月合计降本 42.6 万 / 元，面料议价贡献 31 万」）。
+   */
+  line-break: strict;
+  hanging-punctuation: allow-end;
   font-family: var(--dsw-font-family);
 }

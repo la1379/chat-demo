@@ -37,15 +37,18 @@ export const PptPreviewOverlay = () => {
     setFullscreen(false)
   }, [])
 
-  const [dismissArmed, setDismissArmed] = useState(false)
+  /*
+   * 打开后的一小段时间内忽略「点外部」。
+   *
+   * 单纯用 setTimeout(0) 不可靠：打开浮窗的那次点击可能还在冒泡，或者同一帧里
+   * 有第二个 mousedown（比如 touchend 派生的合成点击），浮窗会一闪就没。
+   * 改成按时间窗判断 —— 打开后 350ms 内的 mousedown 一律不当成「点外部」。
+   */
+  const openedAt = useRef(0)
   useEffect(() => {
-    if (!open) {
-      setDismissArmed(false)
-      return
+    if (open) {
+      openedAt.current = Date.now()
     }
-    // 用 0ms 定时器而不是 rAF：rAF 在后台标签页会被节流，实测仍会自我关闭
-    const id = window.setTimeout(() => setDismissArmed(true), 0)
-    return () => window.clearTimeout(id)
   }, [open])
 
   /*
@@ -57,7 +60,7 @@ export const PptPreviewOverlay = () => {
    * 只在遮罩自己身上判 target === currentTarget，天然不会误伤。
    */
   useEffect(() => {
-    if (!open || !dismissArmed) {
+    if (!open) {
       return
     }
     const onKey = (event: KeyboardEvent) => {
@@ -68,7 +71,7 @@ export const PptPreviewOverlay = () => {
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [open, dismissArmed, close])
+  }, [open, close])
 
   // 键盘翻页
   useEffect(() => {
@@ -138,7 +141,10 @@ export const PptPreviewOverlay = () => {
       className={styles.mask}
       role="presentation"
       onMouseDown={(event) => {
-        if (dismissArmed && event.target === event.currentTarget) {
+        if (Date.now() - openedAt.current < 350) {
+          return
+        }
+        if (event.target === event.currentTarget) {
           close()
         }
       }}

@@ -14,7 +14,7 @@
  */
 import type { Theme } from './theme.js'
 import { getTheme } from './theme.js'
-import { wrapLines } from './measure.js'
+import { textWidthIn, wrapLines } from './measure.js'
 import type { ParsedPage, PlacedModule } from './layout.js'
 import type { BlockSpec, ModuleSpec } from './spec.js'
 
@@ -60,7 +60,17 @@ const pageToElements = (page: ParsedPage, T: Theme): El[] => {
      */
     const lines = page.titleLines ?? (page.title ? [page.title] : [])
     let cy = 1.9
-    const nsize = lines.length > 1 ? 40 : 44
+    /*
+     * 字号必须按**最宽那行**算：固定 40pt 时「三仓库存周转汇报」8 个字
+     * 在 5.3 in 宽里放不下，会被裁成「三仓库存周转汇」（实测少了一个字）。
+     * 与 deck.ts 的 drawCover 用同一套规则：逐档降到能放下为止。
+     */
+    let nsize = lines.length > 1 ? 40 : 44
+    const widest = Math.max(0, ...lines.map((ln) => textWidthIn(ln, nsize)))
+    while (nsize > 26 && textWidthIn(lines.reduce((a, b) => (textWidthIn(a, nsize) >= textWidthIn(b, nsize) ? a : b), ''), nsize) > 5.3) {
+      nsize -= 2
+    }
+    void widest
     const lineH = (nsize * 1.22) / 72
     for (const ln of lines) {
       els.push({ type: 'text', x: 0.95, y: cy, w: 5.3, h: lineH, text: ln, size: nsize, color: c.ink, bold: true })
@@ -77,9 +87,15 @@ const pageToElements = (page: ParsedPage, T: Theme): El[] => {
        */
       // 用与 pptx 同一套字体度量算行数。按字符数估算会低估中英混排的宽度
       // （「67.6 万元，环比下降 9.6%」里数字窄、汉字宽），实测会把第二行裁掉一半。
+      /*
+       * 行高系数取 1.5 而 1.22：preview 元素用 minHeight + overflow:visible，
+       * 浏览器实际行距比 measure 估的松（CSS line-height: 1.3 + flex 布局）。
+       * 系数偏小会让 subtitle 贴在 claim 最后一行上（实测「采购部 · 2026 年 12 月」
+       * 被第二行 claim 压住）。宁可多留一点，也不要重叠。
+       */
       const csize = 27
       const claimLines = wrapLines(page.claim, csize, 5.2 - 0.04)
-      const claimH = (claimLines * csize * 1.22) / 72
+      const claimH = (claimLines * csize * 1.5) / 72
       els.push({ type: 'text', x: 0.95, y: cy, w: 5.2, h: claimH, text: page.claim, size: csize, color: c.ink, bold: true })
       cy += claimH + 0.12
     }
@@ -88,7 +104,7 @@ const pageToElements = (page: ParsedPage, T: Theme): El[] => {
       const subLines = wrapLines(page.subtitle, ssize, 5.15 - 0.04)
       els.push({
         type: 'text', x: 0.95, y: cy, w: 5.15,
-        h: (subLines * ssize * 1.22) / 72,
+        h: (subLines * ssize * 1.45) / 72,
         text: page.subtitle, size: ssize, color: c.muted,
       })
     }

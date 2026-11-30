@@ -77,6 +77,14 @@ export const SlideView = memo(function SlideView({
               className={styles.text}
               style={{
                 ...box,
+                /*
+                 * 高度用 minHeight 而不是 height：度量算出的行数只是估计，
+                 * 浏览器自己的断行点可能多一行。固定高度 + overflow:hidden
+                 * 会把最后一行裁掉一半（实测封面 claim 反复被裁）。
+                 * minHeight 让它至少占算出的高度，内容多了自然向下长。
+                 */
+                height: undefined,
+                minHeight: box.height,
                 fontSize: el.size,
                 color: css(el.color, 'inherit'),
                 fontWeight: el.bold ? 600 : 400,

@@ -368,8 +368,14 @@ export const planPage = (page: PageSpec, T: Theme): { plan: ParsedPage; warnings
     )
   }
 
-  // 余量 ① 行间距（最多放大到 3 倍）
-  const extraGap = rowSpec.length > 1 ? Math.min(slack, g.moduleGap * 2) / (rowSpec.length - 1) : 0
+  /*
+   * 余量优先给「模块长高」，而不是拉大行间距。
+   *
+   * 早期把行间距从 0.28 放大到最多 0.84（3 倍），结果两行之间空出 0.56 in ——
+   * 看起来像排版事故，而不是留白。实测一页「数据卡 + 文字」时肉眼可见一条大缝。
+   * 现在行间距最多放大到 1.6 倍，剩下的都交给模块自己撑高。
+   */
+  const extraGap = rowSpec.length > 1 ? Math.min(slack, g.moduleGap * 0.6) / (rowSpec.length - 1) : 0
   const usedGap = g.moduleGap + extraGap
   slack -= extraGap * Math.max(0, rowSpec.length - 1)
 
