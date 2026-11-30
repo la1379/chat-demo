@@ -35,5 +35,10 @@
    */
   line-break: strict;
   hanging-punctuation: allow-end;
-  font-family: var(--dsw-font-family);
+  /*
+   * 字体必须与 measure.ts 度量时用的**完全一致**（Microsoft YaHei）。
+   * 用全局的 --dsw-font-family（system-ui → Segoe UI）会让实际渲染宽度
+   * 与度量结果对不上，算出来的行数永远偏少，文字就会折多一行、压到下一个元素。
+   */
+  font-family: 'Microsoft YaHei', Arial, sans-serif;
 }

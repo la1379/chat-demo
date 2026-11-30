@@ -855,6 +855,37 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
     },
   },
   {
+    /*
+     * 删段落标题（para_title）。它只起分段作用，删掉后正文连读仍然通顺，
+     * 比删正文损失小得多。实测页里「para_title + 3 body + key」超限时，
+     * 删掉 para_title 就能救，正文一个字都不用动。
+     */
+    name: 'paraTitles',
+    apply: (deck) => {
+      let dropped = 0
+      const pages = (deck.pages ?? []).map((page) => ({
+        ...page,
+        modules: page.modules?.map((m) => {
+          if (m.layout !== 'text' || !m.blocks) {
+            return m
+          }
+          const kept = m.blocks.filter((b) => {
+            if (b.kind === 'para_title') {
+              dropped += 1
+              return false
+            }
+            return true
+          })
+          return { ...m, blocks: kept }
+        }),
+      }))
+      return {
+        deck: { ...deck, pages },
+        note: dropped > 0 ? `去掉了 ${dropped} 个段落标题（分段信息并进页标题）` : null,
+      }
+    },
+  },
+  {
     // desc 是「给追问用的补充」，tag 是定位标签 —— 都比正文轻，
     // 放不下时先牺牲它们，正文与结论保留
     name: 'lightBlocks',
@@ -901,22 +932,32 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
      */
     name: 'splitPages',
     apply: (deck) => {
+      /*
+       * 按**模块数**拆是不够的：两个模块（表格 + 文字）也能超限，
+       * 而这种页恰恰是最常见的情形（实测 4 步精简走完仍超 0.38 in）。
+       * 改成：模块数 > 1 的页一律拆成「一页一个模块」——
+       * 多出几页总比出不来强。
+       */
       let split = 0
       const out: PageSpec[] = []
       for (const page of deck.pages ?? []) {
         const mods = page.modules ?? []
-        if (mods.length <= 2) {
+        if (mods.length <= 1) {
           out.push(page)
           continue
         }
-        const half = Math.ceil(mods.length / 2)
-        out.push({ ...page, modules: mods.slice(0, half) })
-        out.push({
-          ...page,
-          title: `${page.title ?? ''}（续）`,
-          modules: mods.slice(half),
-          strip: undefined,
-        })
+        // 第一个模块留在原页（带结论条），其余各自成页
+        out.push({ ...page, modules: [mods[0]] })
+        for (let i = 1; i < mods.length; i += 1) {
+          const mod = mods[i]
+          const heading = mod.title || `续 ${i}`
+          out.push({
+            ...page,
+            title: `${page.title ?? ''}（${heading}）`,
+            modules: [mod],
+            strip: undefined,
+          })
+        }
         split += 1
       }
       if (split > 0) {
@@ -926,7 +967,39 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
       }
       return {
         deck: { ...deck, pages: out },
-        note: split > 0 ? `内容太多，把 ${split} 页拆成了两页（标题加了「（续）」）` : null,
+        note: split > 0 ? `内容太多，把 ${split} 页拆开了（每页只留一个模块）` : null,
+      }
+    },
+  },
+  {
+    /*
+     * 最后一道：单个模块仍超限时，把正文砍到 2 条、表格砍到 3 行。
+     * 到这一步说明内容量真的超过一页能装的上限，只能减。
+     * 这是「保证出得来」的底线，不是常规路径。
+     */
+    name: 'hardTrim',
+    apply: (deck) => {
+      let trimmed = 0
+      const pages = (deck.pages ?? []).map((page) => ({
+        ...page,
+        modules: page.modules?.map((m) => {
+          if (m.layout === 'text' && (m.blocks?.length ?? 0) > 2) {
+            trimmed += (m.blocks?.length ?? 0) - 2
+            // 保留 key（它是这页的主张），其余按原顺序取前 2 条
+            const keys = (m.blocks ?? []).filter((b) => b.kind === 'key').slice(0, 1)
+            const rest = (m.blocks ?? []).filter((b) => b.kind !== 'key').slice(0, 2)
+            return { ...m, blocks: [...keys, ...rest] }
+          }
+          if (m.layout === 'table' && (m.rows?.length ?? 0) > 3) {
+            trimmed += (m.rows?.length ?? 0) - 3
+            return { ...m, rows: (m.rows ?? []).slice(0, 3) }
+          }
+          return m
+        }),
+      }))
+      return {
+        deck: { ...deck, pages },
+        note: trimmed > 0 ? `内容超出单页上限，强制砍掉了 ${trimmed} 条` : null,
       }
     },
   },

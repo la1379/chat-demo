@@ -238,3 +238,13 @@
     padding: 12px;
   }
 }
+
+.notesTitle {
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.notesHint {
+  margin-top: 4px;
+  color: var(--dsw-alias-brand-text);
+}

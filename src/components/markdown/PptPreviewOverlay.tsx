@@ -266,9 +266,20 @@ export const PptPreviewOverlay = () => {
 
         {result.ok && result.notes.length > 0 ? (
           <footer className={styles.notes}>
+            {/*
+              精简说明要明确标出「内容被删过」—— 否则她看到成稿跟模型描述的不一样，
+              会以为是自己记错了。同时给出唯一可行的动作：重新生成。
+            */}
+            <span className={styles.notesTitle}>
+              这份内容超出了单页容量，系统自动删减了以下部分（不影响下载）：
+            </span>
             {result.notes.map((n, i) => (
-              <span key={i}>{n}</span>
+              <span key={i}>· {n}</span>
             ))}
+            <span className={styles.notesHint}>
+              想要完整内容，可以让它重新生成一份 —— 它现在会按页面容量来写，
+              不会被删。
+            </span>
           </footer>
         ) : null}
       </div>

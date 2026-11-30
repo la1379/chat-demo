@@ -65,16 +65,24 @@ const pageToElements = (page: ParsedPage, T: Theme): El[] => {
      * 在 5.3 in 宽里放不下，会被裁成「三仓库存周转汇」（实测少了一个字）。
      * 与 deck.ts 的 drawCover 用同一套规则：逐档降到能放下为止。
      */
+    /*
+     * 字号按最宽那行降到能放下为止；降完还要用 wrapLines **实际算行数** ——
+     * 早期只按「一行一行摆」推进 cy，但字数多时缩完仍会折成两行，
+     * 于是 claim 的 y 坐标停在第一行底部，两段文字叠在一起
+     * （实测「三仓库存周转汇报」折行后，claim 压在「报」字上）。
+     */
     let nsize = lines.length > 1 ? 40 : 44
-    const widest = Math.max(0, ...lines.map((ln) => textWidthIn(ln, nsize)))
-    while (nsize > 26 && textWidthIn(lines.reduce((a, b) => (textWidthIn(a, nsize) >= textWidthIn(b, nsize) ? a : b), ''), nsize) > 5.3) {
+    const longest = lines.reduce((a, b) => (textWidthIn(a, nsize) >= textWidthIn(b, nsize) ? a : b), '')
+    while (nsize > 26 && textWidthIn(longest, nsize) > 5.3) {
       nsize -= 2
     }
-    void widest
-    const lineH = (nsize * 1.22) / 72
+    const lineH = (nsize * 1.30) / 72
     for (const ln of lines) {
-      els.push({ type: 'text', x: 0.95, y: cy, w: 5.3, h: lineH, text: ln, size: nsize, color: c.ink, bold: true })
-      cy += lineH
+      // 每行真实占几行，按实际高度推进，不假定 1 行
+      const wrapped = wrapLines(ln, nsize, 5.3 - 0.04)
+      const h = wrapped * lineH
+      els.push({ type: 'text', x: 0.95, y: cy, w: 5.3, h, text: ln, size: nsize, color: c.ink, bold: true })
+      cy += h
     }
     cy += 0.2
     els.push({ type: 'rect', x: 0.97, y: cy, w: 0.86, h: 0.028, fill: c.accent })
