@@ -449,6 +449,36 @@ const toNumber = (value: unknown): number | undefined => {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+/**
+ * 把 chart 载荷转成表格模块。
+ *
+ * 为什么不是丢掉、也不是转成 image：
+ *   chart 的数据在 `labels` / `series` 里，而 image 只认 `src` / `caption`，
+ *   转成 image 会让整个模块被 `hasAny` 判定为空而静默消失（模型想画图，
+ *   页面上却什么都没有）。转成表格至少把**数据留下来**，而且版式上是真能画出来的。
+ *
+ * 饼图只取第一组（与图表卡的行为一致）。
+ */
+const chartToTable = (item: Record<string, unknown>): ModuleSpec => {
+  const labels = Array.isArray(item.labels) ? item.labels.map((l) => String(l ?? '')) : []
+  const series = Array.isArray(item.series) ? item.series : []
+  const first = series[0] as { name?: unknown; values?: unknown } | undefined
+  const values = Array.isArray(first?.values) ? (first.values as unknown[]).map((v) => Number(v)) : []
+  const unit = str(item.unit).trim()
+  const seriesName = str(first?.name).trim() || '数值'
+  const rows: (string | number | null)[][] = labels.map((label, i) => {
+    const v = values[i]
+    const num = Number.isFinite(v) ? v : null
+    return [label, num === null ? '' : unit ? `${num} ${unit}` : String(num)]
+  })
+  return {
+    layout: 'table',
+    title: strOrUndef(item.title),
+    headers: ['项目', seriesName],
+    rows,
+  }
+}
+
 const toModules = (value: unknown): ModuleSpec[] => {
   if (!Array.isArray(value)) {
     return []
@@ -456,6 +486,15 @@ const toModules = (value: unknown): ModuleSpec[] => {
   const out: ModuleSpec[] = []
   for (const item of value) {
     if (!isObject(item)) {
+      continue
+    }
+    const rawLayout = str(item.layout ?? item.版式 ?? item.类型).toLowerCase()
+    // chart 不是模块 layout：它带 labels/series，转成表格才能把数据留下来
+    if (/chart|图表|走势图|折线|柱状|饼图/i.test(rawLayout)) {
+      const converted = chartToTable(item)
+      if (converted.rows && converted.rows.length > 0) {
+        out.push(converted)
+      }
       continue
     }
     const layout = normalizeModuleLayout(item.layout ?? item.版式 ?? item.类型)
@@ -471,8 +510,16 @@ const toModules = (value: unknown): ModuleSpec[] => {
     } else if (layout === 'signal_chain') {
       mod.chain = toChainItems(item.items ?? item.步骤 ?? item.环节)
     } else if (layout === 'table') {
-      mod.headers = (Array.isArray(item.headers) ? item.headers : []).map((h) => String(h ?? ''))
-      mod.rows = (Array.isArray(item.rows) ? item.rows : []).map(toRow)
+      const rows = (Array.isArray(item.rows) ? item.rows : []).map(toRow)
+      let headers = (Array.isArray(item.headers) ? item.headers : []).map((h) => String(h ?? ''))
+      // 表头缺失时补列名，与 layout.ts 的 normalizedHeaders 保持一致 ——
+      // 解析层就把数据修好，下游（规划、绘制、预览）都不用再各自兜一遍
+      if (headers.length === 0 && rows.length > 0) {
+        const widest = Math.max(...rows.map((r) => r.length))
+        headers = Array.from({ length: widest }, (_, i) => `列${i + 1}`)
+      }
+      mod.headers = headers
+      mod.rows = rows
       const cw = Array.isArray(item.col_widths) ? item.col_widths : Array.isArray(item.colWidths) ? item.colWidths : null
       if (cw) {
         mod.colWidths = cw.map((w) => Number(w)).filter((w) => Number.isFinite(w) && w > 0)
@@ -487,7 +534,8 @@ const toModules = (value: unknown): ModuleSpec[] => {
     // 整块什么都没就丢掉
     const hasAny =
       mod.title || (mod.blocks && mod.blocks.length > 0) || (mod.items && mod.items.length > 0) ||
-      (mod.chain && mod.chain.length > 0) || (mod.headers && mod.headers.length > 0) || mod.src
+      (mod.chain && mod.chain.length > 0) || (mod.headers && mod.headers.length > 0) ||
+      (mod.rows && mod.rows.length > 0) || mod.src
     if (hasAny) {
       out.push(mod)
     }
@@ -508,6 +556,24 @@ const parsePageSpec = (input: string): DeckSpec | null => {
   }
   const list = Array.isArray(raw.pages) ? raw.pages : []
   const pages: PageSpec[] = []
+  /*
+   * 页码必须是唯一的：`deck.ts` 用 `plansByNo`（以 page 为键）查每页的排版结果，
+   * 页码重复会让后面的页查不到 → 幻灯片已经 addSlide 出去了却什么都不画，
+   * 于是文件里出现**静默空白页**。模型经常把 page 写重复或干脆不写。
+   */
+  const usedPages = new Set<number>()
+  const uniquePage = (value: unknown, index: number): number => {
+    let n = Number(value)
+    if (!Number.isFinite(n) || n < 1) {
+      n = index + 1
+    }
+    n = Math.trunc(n)
+    while (usedPages.has(n)) {
+      n += 1
+    }
+    usedPages.add(n)
+    return n
+  }
   list.forEach((item, index) => {
     if (!isObject(item)) {
       return
@@ -516,7 +582,7 @@ const parsePageSpec = (input: string): DeckSpec | null => {
     const type = normalizePageType(item.type ?? item.类型, modules.length > 0)
     const stripRaw = item.strip ?? item.结论条
     const page: PageSpec = {
-      page: Number(item.page ?? index + 1) || index + 1,
+      page: uniquePage(item.page ?? index + 1, index),
       type,
       title: strOrUndef(item.title ?? item.标题),
       section: strOrUndef(item.section ?? item.章节),

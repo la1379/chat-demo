@@ -14,6 +14,7 @@
  */
 import type { Theme } from './theme.js'
 import { getTheme } from './theme.js'
+import { wrapLines } from './measure.js'
 import type { ParsedPage, PlacedModule } from './layout.js'
 import type { BlockSpec, ModuleSpec } from './spec.js'
 
@@ -52,13 +53,45 @@ const pageToElements = (page: ParsedPage, T: Theme): El[] => {
   els.push({ type: 'rect', x: 0, y: 0, w: g.sw, h: g.sh, fill: c.bg })
 
   if (page.type === 'cover') {
-    // 封面：标题区 + 右侧图卡。封面文字来自 page.title（parsePageSpec 已合并 title_lines）
-    els.push({
-      type: 'text', x: 0.95, y: 1.9, w: 5.3, h: 1.6,
-      text: page.title, size: 40, color: c.ink, bold: true,
-    })
-    els.push({ type: 'rect', x: 6.44, y: 1.75, w: 6.34, h: 3.58, fill: c.card, stroke: c.hair, radius: 0.03 })
-    els.push({ type: 'text', x: 6.59, y: 1.9, w: 6.04, h: 3.2, text: '（图片位）', size: 14, color: c.muted, align: 'center', valign: 'middle' })
+    /*
+     * 封面：左侧标题区。**不画右侧图片占位框** —— 很多封面本来就没有配图，
+     * 凭空画一个灰框会让人以为「这里缺了东西」，反而显得没做完。
+     * 只有真的指定了 image 时才画（由调用方在 page 上带 image 字段）。
+     */
+    const lines = page.titleLines ?? (page.title ? [page.title] : [])
+    let cy = 1.9
+    const nsize = lines.length > 1 ? 40 : 44
+    const lineH = (nsize * 1.22) / 72
+    for (const ln of lines) {
+      els.push({ type: 'text', x: 0.95, y: cy, w: 5.3, h: lineH, text: ln, size: nsize, color: c.ink, bold: true })
+      cy += lineH
+    }
+    cy += 0.2
+    els.push({ type: 'rect', x: 0.97, y: cy, w: 0.86, h: 0.028, fill: c.accent })
+    cy += 0.22
+    if (page.claim) {
+      /*
+       * claim 常折成两三行。高度必须按**实际行数**算 —— 早期固定给 0.9 in，
+       * 两行就装不下，与下面的 subtitle 叠在一起（实测封面两行字压在一处）。
+       * 宽度 5.2 in、字号 27pt 下每行约 11 个汉字，按字宽估行数。
+       */
+      // 用与 pptx 同一套字体度量算行数。按字符数估算会低估中英混排的宽度
+      // （「67.6 万元，环比下降 9.6%」里数字窄、汉字宽），实测会把第二行裁掉一半。
+      const csize = 27
+      const claimLines = wrapLines(page.claim, csize, 5.2 - 0.04)
+      const claimH = (claimLines * csize * 1.22) / 72
+      els.push({ type: 'text', x: 0.95, y: cy, w: 5.2, h: claimH, text: page.claim, size: csize, color: c.ink, bold: true })
+      cy += claimH + 0.12
+    }
+    if (page.subtitle) {
+      const ssize = 19
+      const subLines = wrapLines(page.subtitle, ssize, 5.15 - 0.04)
+      els.push({
+        type: 'text', x: 0.95, y: cy, w: 5.15,
+        h: (subLines * ssize * 1.22) / 72,
+        text: page.subtitle, size: ssize, color: c.muted,
+      })
+    }
     return els
   }
   if (page.type === 'section') {

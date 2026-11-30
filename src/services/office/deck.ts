@@ -889,6 +889,47 @@ const shrinkSteps: { name: string; apply: (deck: DeckSpec) => { deck: DeckSpec; 
       note: '最后才去掉底部结论条（它是整页收束句，删了页面容易只剩罗列）',
     }),
   },
+  {
+    /*
+     * 最后一道兜底：把超过 2 个模块的页拆成两页。
+     *
+     * 到这里说明前面所有「删内容」的手段都不够 —— 再删就伤到正文了。
+     * 拆页不删任何东西，只把模块挪到新的一页（标题加「（续）」），
+     * 从而保证**任何输入都能出文件**，不会让她面对「算不出来」。
+     *
+     * 页码全部重排，因为拆页会改变页序。
+     */
+    name: 'splitPages',
+    apply: (deck) => {
+      let split = 0
+      const out: PageSpec[] = []
+      for (const page of deck.pages ?? []) {
+        const mods = page.modules ?? []
+        if (mods.length <= 2) {
+          out.push(page)
+          continue
+        }
+        const half = Math.ceil(mods.length / 2)
+        out.push({ ...page, modules: mods.slice(0, half) })
+        out.push({
+          ...page,
+          title: `${page.title ?? ''}（续）`,
+          modules: mods.slice(half),
+          strip: undefined,
+        })
+        split += 1
+      }
+      if (split > 0) {
+        out.forEach((p, i) => {
+          p.page = i + 1
+        })
+      }
+      return {
+        deck: { ...deck, pages: out },
+        note: split > 0 ? `内容太多，把 ${split} 页拆成了两页（标题加了「（续）」）` : null,
+      }
+    },
+  },
 ]
 
 /**

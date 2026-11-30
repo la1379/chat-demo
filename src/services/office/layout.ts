@@ -45,6 +45,10 @@ export type ParsedPage = {
   page: number
   type: 'cover' | 'content' | 'section' | 'closing'
   title: string
+  /** 封面专用：逐行标题与核心结论，预览需要它们才能画出封面 */
+  titleLines?: string[]
+  claim?: string
+  subtitle?: string
   section: string
   modules: PlacedModule[]
   strip: { label: string; text: string } | null
@@ -180,12 +184,32 @@ const dataCardsModuleH = (mod: ModuleSpec, width: number, T: Theme): number => {
 }
 
 /** 表格列宽：先量每列最小可读宽度，放不下就抛 FitError */
+/**
+ * 表头归一化：表头为空但数据行有内容时，按最宽那行补「列1/列2…」。
+ *
+ * 不补的话 ncol=0，`Math.max(...[])` 得到 -Infinity，一路污染成 NaN 坐标，
+ * 最终写出损坏的 pptx（Python 端实测直接 `ValueError: max() iterable argument is empty`）。
+ * 让度量与绘制共用这一个函数，避免「算的时候补了、画的时候没补」。
+ */
+export const normalizedHeaders = (headers: string[], rows: (string | number | null)[][]): string[] => {
+  if (headers.length > 0 || rows.length === 0) {
+    return headers
+  }
+  const widest = Math.max(...rows.map((r) => r.length))
+  return Array.from({ length: widest }, (_, i) => `列${i + 1}`)
+}
+
 export const tableColumns = (mod: ModuleSpec, width: number, T: Theme): number[] => {
-  const headers = mod.headers ?? []
-  const rows = mod.rows ?? []
+  let headers = mod.headers ?? []
+  let rows = mod.rows ?? []
+  headers = normalizedHeaders(headers, rows)
   const ncol = headers.length
-  if (mod.colWidths && mod.colWidths.length === ncol) {
+  if (mod.colWidths && mod.colWidths.length === ncol && ncol > 0) {
     return mod.colWidths
+  }
+  // 纯空表（无表头无行）没有意义，按 1 列占位，避免除零
+  if (ncol === 0) {
+    return [width]
   }
   const size = T.font.body
   const mins: number[] = []
@@ -214,8 +238,8 @@ export const tableColumns = (mod: ModuleSpec, width: number, T: Theme): number[]
 
 const tableModuleH = (mod: ModuleSpec, width: number, T: Theme): number => {
   const widths = tableColumns(mod, width, T)
-  const headers = mod.headers ?? []
   const rows = mod.rows ?? []
+  const headers = normalizedHeaders(mod.headers ?? [], rows)
   const size = T.font.body
   let h = moduleTitleH(mod, width, T)
   const hh =

@@ -17,6 +17,7 @@ import { Welcome } from '../components/session/Welcome.js'
 import { ensureApiKey } from '../components/settings/settingsDialogState.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { RecolorDialog } from '../components/markdown/RecolorDialog.js'
+import { PptPreviewOverlay } from '../components/markdown/PptPreviewOverlay.js'
 import { MemoryDialog } from '../components/memory/MemoryPanel.js'
 import { onMemoryCapture } from '../services/chat/memory.js'
 import { Toast } from '../components/base/Toast.js'
@@ -161,6 +162,7 @@ export const App = () => {
       </div>
       <SettingsDialog />
       <RecolorDialog />
+      <PptPreviewOverlay />
       <MemoryDialog />
       <Toast />
     </>

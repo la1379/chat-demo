@@ -1,0 +1,240 @@
+/*
+  预览浮窗：遮罩 + 居中大面板。
+  层级 850 —— 现有层里 800（移动端抽屉）与 900（Menu）之间是空的，
+  浮窗要盖住抽屉、但不能盖住浮窗自己的菜单与提示。
+*/
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 850;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: rgb(0 0 0 / 45%);
+  /* 遮罩本身不滚动，也不允许滚动穿透到下面的对话 */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(1180px, 100%);
+  height: min(820px, 100%);
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv3);
+}
+
+.fullscreen {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.title {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.meta {
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.pager,
+.zoom {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.pagerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
+    color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  &:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.pagerText {
+  min-width: 44px;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.thumbs {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 240px;
+  padding: 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  scrollbar-color: var(--scroll-color) transparent;
+  overscroll-behavior: contain;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: border-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.thumbActive {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.thumbNo {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 45%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.stage {
+  display: flex;
+  flex: 1;
+  /*
+   * 用 flex-start + 子元素 margin:auto 居中，而不是 align-items:center。
+   * 后者在内容比容器高时会把顶部裁掉（滚动条拉到底也看不到第一行），
+   * 这是 flex 居中 + overflow 的经典坑。
+   */
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  padding: 24px;
+  overflow: auto;
+  background: var(--dsw-alias-bg-layer-2);
+  scrollbar-color: var(--scroll-color) transparent;
+  /* 内容比容器大时能滚；滚动到边界不把事件传给外层 */
+  overscroll-behavior: contain;
+}
+
+.failure {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 32px;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.failure strong {
+  color: var(--dsw-alias-state-error-primary, #b3261e);
+  font-size: 15px;
+}
+
+.failureHint {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+}
+
+.stage > * {
+  margin: auto;
+}
+
+.notes {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 10px 20px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+@media not all and (min-width: 768px) {
+  .mask {
+    padding: 0;
+  }
+
+  .panel {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .thumbs {
+    display: none;
+  }
+
+  .stage {
+    padding: 12px;
+  }
+}
