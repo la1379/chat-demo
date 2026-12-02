@@ -28,5 +28,6 @@ verify/dist-memory/
 verify/dist-palette/
 verify/dist-spec/
 verify/dist-text/
+verify/dist-xlsx/
 verify/text-work/
 verify/_*.py

@@ -6,7 +6,7 @@
  * zip 用项目已有的 fflate，不新增依赖。
  */
 import { strToU8, zipSync } from 'fflate'
-import type { Column, SheetSpec, WorkbookSpec } from './spec.js'
+import type { Column, Row, SheetSpec, WorkbookSpec } from './spec.js'
 import { toFileName } from './spec.js'
 
 /** XML 文本转义；& 必须最先替换，否则会二次转义 */
@@ -186,10 +186,10 @@ const displayWidth = (text: string): number => {
 }
 
 const autoWidth = (sheet: SheetSpec, columnIndex: number): number => {
-  const header = sheet.columns[columnIndex]?.title ?? ''
+  const header = (Array.isArray(sheet.columns) ? sheet.columns[columnIndex]?.title : '') ?? ''
   let max = displayWidth(header)
-  for (const row of sheet.rows) {
-    const cell = row[columnIndex]
+  for (const row of Array.isArray(sheet.rows) ? sheet.rows : []) {
+    const cell = Array.isArray(row) ? row[columnIndex] : undefined
     if (cell !== null && cell !== undefined) {
       max = Math.max(max, displayWidth(String(cell)))
     }
@@ -205,8 +205,8 @@ const sumColumn = (sheet: SheetSpec, columnIndex: number, column: Column): numbe
   }
   let total = 0
   let found = false
-  for (const row of sheet.rows) {
-    const cell = toCell(row[columnIndex] ?? null, column)
+  for (const row of Array.isArray(sheet.rows) ? sheet.rows : []) {
+    const cell = toCell((Array.isArray(row) ? row[columnIndex] : undefined) ?? null, column)
     if (cell.kind === 'number') {
       total += cell.value
       found = true
@@ -230,9 +230,19 @@ const sheetName = (name: string, index: number, used: Set<string>): string => {
 }
 
 const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
-  const columnCount = Math.max(sheet.columns.length, ...sheet.rows.map((row) => row.length), 0)
+  /*
+   * 这里必须自己兜底，不能指望上游解析层。
+   *
+   * 实测崩因：模型漏写 rows 或 columns 字段时，`sheet.rows.map` /
+   * `sheet.columns.length` 直接 TypeError，她看到的就是「点了没反应」。
+   * 解析层（parseWorkbookSpec）有兜底，但 buildWorkbook 是公开函数，
+   * 任何调用方都可能传进缺字段的对象 —— 防御要放在最靠近使用点的地方。
+   */
+  const cols: Column[] = Array.isArray(sheet.columns) ? sheet.columns : []
+  const srcRows: Row[] = Array.isArray(sheet.rows) ? sheet.rows : []
+  const columnCount = Math.max(cols.length, ...srcRows.map((row) => (Array.isArray(row) ? row.length : 0)), 0)
   const columns: Column[] = Array.from({ length: columnCount }, (_, index) => {
-    return sheet.columns[index] ?? { title: '', type: 'text' }
+    return cols[index] ?? { title: '', type: 'text' }
   })
 
   const hasTitle = Boolean(title)
@@ -266,7 +276,7 @@ const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
   )
 
   // 数据行
-  sheet.rows.forEach((row, rowIndex) => {
+  srcRows.forEach((row, rowIndex) => {
     const r = firstDataRow + rowIndex
     const cells = columns
       .map((column, index) => {
@@ -290,7 +300,7 @@ const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
 
   // 合计行
   if (sheet.totalRow) {
-    const r = firstDataRow + sheet.rows.length
+    const r = firstDataRow + srcRows.length
     const cells = columns
       .map((column, index) => {
         const ref = `${colLetter(index)}${r}`
@@ -303,7 +313,7 @@ const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
         if (total === null) {
           return `<c r="${ref}" s="${style}"/>`
         }
-        const lastDataRow = firstDataRow + sheet.rows.length - 1
+        const lastDataRow = firstDataRow + srcRows.length - 1
         if (lastDataRow < firstDataRow) {
           return `<c r="${ref}" s="${style}"><v>0</v></c>`
         }
@@ -327,7 +337,7 @@ const buildSheetXml = (sheet: SheetSpec, title: string | undefined): string => {
           .join('')}</cols>`
       : ''
 
-  const lastRow = firstDataRow + sheet.rows.length + (sheet.totalRow ? 1 : 0) - 1
+  const lastRow = firstDataRow + srcRows.length + (sheet.totalRow ? 1 : 0) - 1
   const dimension = `A1:${colLetter(Math.max(columnCount - 1, 0))}${Math.max(lastRow, 1)}`
 
   const merges = hasTitle
