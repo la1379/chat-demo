@@ -15,8 +15,29 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-# 口令由调用者传入，不硬编码在脚本里（否则明文进版本库）
-: "${ACCESS_PASSWORD:?需要先设置 ACCESS_PASSWORD 环境变量，例如 ACCESS_PASSWORD=xxx ./deploy_pages.sh}"
+# 口令来源，按优先级两条：
+#   1. 环境变量 ACCESS_PASSWORD（临时覆盖用）
+#   2. 本地 .env 里的 ACCESS_PASSWORD=（常规用法，已 gitignore）
+#
+# 为什么默认走 .env：
+#   口令写在命令行里会进 shell 历史，也会出现在任何记录命令的地方。
+#   放进本地 .env 只落在磁盘一个被忽略的文件里，换口令就是改一行文本。
+if [ -z "${ACCESS_PASSWORD:-}" ] && [ -f .env ]; then
+  # 只取 ACCESS_PASSWORD 这一行，支持 `KEY=value` 与 `KEY="value"` 两种写法。
+  # 不能用 `source .env` —— 那会执行文件里的任意代码。
+  ACCESS_PASSWORD="$(sed -n 's/^[[:space:]]*ACCESS_PASSWORD[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
+  ACCESS_PASSWORD="${ACCESS_PASSWORD%\"}"; ACCESS_PASSWORD="${ACCESS_PASSWORD#\"}"
+  ACCESS_PASSWORD="${ACCESS_PASSWORD%\'}"; ACCESS_PASSWORD="${ACCESS_PASSWORD#\'}"
+  ACCESS_PASSWORD="$(printf '%s' "$ACCESS_PASSWORD" | sed 's/[[:space:]]*$//')"
+  export ACCESS_PASSWORD
+fi
+
+if [ -z "${ACCESS_PASSWORD:-}" ]; then
+  echo "缺少访问口令。两种给法（任选其一）：" >&2
+  echo "  A. 在项目根目录建 .env，写一行：  ACCESS_PASSWORD=你的口令" >&2
+  echo "  B. 临时覆盖：                    ACCESS_PASSWORD=你的口令 bash deploy_pages.sh" >&2
+  exit 1
+fi
 
 echo "== 1/4 构建 =="
 NODE_ENV=production ./node_modules/.bin/rspack build
