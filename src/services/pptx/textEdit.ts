@@ -35,6 +35,16 @@ export type TextSegment = {
   sizePt: number | null
   /** 是否为标题样（字号 >= 20pt 或加粗），用于在界面上分组 */
   looksLikeTitle: boolean
+  /**
+   * 所在文本框的左上角坐标（EMU）与尺寸，用于**按视觉位置排序**。
+   * 为什么需要：PPT 里文字分散在多个文本框，XML 顺序不等于阅读顺序。
+   * 实测她那份第 6 页是左右两栏，XML 顺序把两栏交错排，界面上看着是乱的。
+   * 注意：这只影响显示顺序，写回时仍然用 index 定位，两者不能混用。
+   */
+  x?: number
+  y?: number
+  cx?: number
+  cy?: number
 }
 
 export type SlideText = {
@@ -98,6 +108,46 @@ export const readDeckText = (data: Uint8Array<ArrayBuffer>): SlideText[] => {
   for (const { name, no } of entries) {
     const xml = new TextDecoder('utf-8').decode(zip[name])
     const segments: TextSegment[] = []
+    /*
+     * 先扫出每个 <p:sp> 的位置，再在里面数段落。
+     * 为什么不能只扫 <a:p>：<a:p> 不带坐标，而阅读顺序需要坐标。
+     * 段落 index 仍然在**整页**范围内递增 —— 写回靠它定位，不能按文本框重启。
+     *
+     * 为什么必须按配对深度扫而不是正则：<p:sp> 内部嵌套了 <p:spPr>、
+     * 以及以 `</p:sp` 开头的其它标签，`<p:sp>[\s\S]*?</p:sp>` 会在
+     * `</p:spPr>` 处提前截断，导致整页拿不到坐标（实测踩过）。
+     */
+    const shapes: { x?: number; y?: number; cx?: number; cy?: number; start: number; end: number }[] = []
+    const SP_OPEN = /<p:sp>|<\/p:sp>/g
+    let so: RegExpExecArray | null
+    let depth = 0
+    let spStart = -1
+    while ((so = SP_OPEN.exec(xml))) {
+      if (so[0] === '<p:sp>') {
+        if (depth === 0) {
+          spStart = so.index
+        }
+        depth += 1
+      } else {
+        depth -= 1
+        if (depth === 0 && spStart >= 0) {
+          const body = xml.slice(spStart, so.index + so[0].length)
+          const off = body.match(/<a:off\s+x="(-?\d+)"\s+y="(-?\d+)"/)
+          const ext = body.match(/<a:ext\s+cx="(-?\d+)"\s+cy="(-?\d+)"/)
+          shapes.push({
+            x: off ? Number(off[1]) : undefined,
+            y: off ? Number(off[2]) : undefined,
+            cx: ext ? Number(ext[1]) : undefined,
+            cy: ext ? Number(ext[2]) : undefined,
+            start: spStart,
+            end: so.index + so[0].length,
+          })
+          spStart = -1
+        }
+      }
+    }
+    const shapeAt = (pos: number) => shapes.find((s) => pos >= s.start && pos < s.end)
+
     PARA.lastIndex = 0
     let m: RegExpExecArray | null
     let index = 0
@@ -107,12 +157,14 @@ export const readDeckText = (data: Uint8Array<ArrayBuffer>): SlideText[] => {
       if (text.trim()) {
         const { sizePt, bold } = firstRunProps(paraXml)
         const runCount = (paraXml.match(/<a:t>/g) ?? []).length
+        const sh = shapeAt(m.index)
         segments.push({
           index,
           text,
           runCount,
           sizePt,
           looksLikeTitle: bold || (sizePt !== null && sizePt >= 20),
+          ...(sh ? { x: sh.x, y: sh.y, cx: sh.cx, cy: sh.cy } : {}),
         })
       }
       index += 1

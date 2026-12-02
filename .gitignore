@@ -12,6 +12,7 @@ tmp/
 verify/dist/
 verify/shots/
 verify/ui-downloaded.pptx
+verify/ui-text-downloaded.pptx
 verify/dist-inline/
 verify/dist-msg/
 verify/dist-openai/

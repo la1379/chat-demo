@@ -9,12 +9,16 @@
  * 用真文件跑：她的 V4 那份 11 页年终汇报。
  */
 import { readDeckText, applyTextEdits } from '../src/services/pptx/textEdit.js'
+import { matchSegment, normalize, readingOrder } from '../src/services/pptx/textMatch.js'
 
 declare global {
   interface Window {
     __text: {
       read: (b64: string) => unknown
       apply: (b64: string, edits: unknown) => Promise<unknown>
+      match: (slides: unknown, slide: number, caught: string[]) => unknown
+      order: (segments: unknown) => unknown
+      normalize: (s: string) => string
       toB64: (u8: Uint8Array) => string
       fromB64: (s: string) => Uint8Array<ArrayBuffer>
       ready: true
@@ -51,6 +55,9 @@ window.__text = {
   },
   toB64,
   fromB64,
+  match: (slides, slide, caught) => matchSegment(slides as never, slide, caught),
+  order: (segments) => readingOrder(segments as never),
+  normalize,
   ready: true,
 }
 
