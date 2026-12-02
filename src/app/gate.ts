@@ -16,8 +16,15 @@
 declare const __ACCESS_PASSWORD_HASH__: string
 
 const STORAGE_KEY = 'app:gate-passed'
-/** 口令校验通过后写入的标记；改口令后这个版本号要一起改，才会让旧标记失效 */
-const GATE_VERSION = 'v1'
+/**
+ * 本机已通过的标记。
+ *
+ * 为什么把口令哈希拼进标记，而不是用固定的 'v1'：
+ *   固定值意味着「换口令后，旧口令放行过的浏览器照旧能用」——
+ *   标记根本没绑定是哪个口令通过的。拼上哈希后，换口令等于自动作废
+ *   所有人的旧标记，且不需要人工记得改版本号（这是最容易被忘的一步）。
+ */
+const passMark = (): string => `v2:${__ACCESS_PASSWORD_HASH__.trim().toLowerCase()}`
 
 /** 未配置口令时不启用 */
 export const isGateEnabled = (): boolean =>
@@ -38,7 +45,7 @@ export const hasPassedGate = (): boolean => {
     return true
   }
   try {
-    return localStorage.getItem(STORAGE_KEY) === GATE_VERSION
+    return localStorage.getItem(STORAGE_KEY) === passMark()
   } catch {
     // 存储不可用（隐私模式）时每次都要求输入，宁可麻烦也不放行
     return false
@@ -53,7 +60,7 @@ export const tryPassGate = async (input: string): Promise<boolean> => {
     return false
   }
   try {
-    localStorage.setItem(STORAGE_KEY, GATE_VERSION)
+    localStorage.setItem(STORAGE_KEY, passMark())
   } catch {
     // 存不下也不影响本次使用
   }
