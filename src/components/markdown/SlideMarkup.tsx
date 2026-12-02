@@ -358,21 +358,28 @@ export const SlideMarkup = ({
      *   ① 只写了「这里太空」这种意见 → 一条纯意见，后面走对话让模型给建议
      *   ② 指到了具体段落并填了新文字 → 附带 edit，可以直接写回文件
      * 只为②要求意见文字，因为②她自己就知道要改成什么，多问一句是废话。
+     *
+     * 这里不用 `pendingPick!`：非空断言在「用户点了段落但还没填字」时
+     * 会取到 undefined（hasEdit 为 false，但类型收窄不认得），
+     * 显式判一次等价于把「有没有 edit」交给一个局部变量，读起来也更直。
      */
-    const hasEdit = Boolean(pendingPick && pendingPick.segment && pendingPick.to.trim())
+    const pick = pendingPick
+    const hasEdit = Boolean(pick && pick.segment && pick.to.trim())
     if (!draft.trim() && !hasEdit) {
       setPending(null)
       return
     }
-    const comment = draft.trim() || `「${pendingPick?.segment.text ?? ''}」改为「${pendingPick?.to ?? ''}」`
-    const edit: TextEdit | undefined = hasEdit
-      ? {
-          slide: pending.page,
-          index: pendingPick!.segment.index,
-          from: pendingPick!.segment.text,
-          to: pendingPick!.to.trim(),
-        }
-      : undefined
+    const comment =
+      draft.trim() || `「${pick?.segment.text ?? ''}」改为「${pick?.to ?? ''}」`
+    const edit: TextEdit | undefined =
+      pick && hasEdit
+        ? {
+            slide: pending.page,
+            index: pick.segment.index,
+            from: pick.segment.text,
+            to: pick.to.trim(),
+          }
+        : undefined
     setMarks((m) => [...m, { ...pending, comment, edit }])
     setPending(null)
     setDraft('')

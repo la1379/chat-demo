@@ -344,6 +344,9 @@ export const applyColorMapping = (
 
     // 把超链接块原样放回去
     if (protectedBlocks.length > 0) {
+      // 占位符用 \u0000 包起来，是为了确保它不可能与 XML 里任何真实文本冲突。
+      // no-control-regex 在这是误报：我们要的正是匹配这个自己放进去的哨兵。
+      // eslint-disable-next-line no-control-regex
       next = next.replace(/\u0000PROTECTED(\d+)\u0000/g, (_all, index: string) => protectedBlocks[Number(index)])
     }
 

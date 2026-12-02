@@ -741,6 +741,9 @@ const parseLegacySlides = (input: string): DeckSpec | null => {
 /** 把用户可见的标题变成安全的文件名（去掉路径分隔符与保留字符）。 */
 export const toFileName = (name: string, fallback: string, ext: string): string => {
   const cleaned = name
+    // 控制字符要按字符类整体排除：文件名里出现它们 Windows 会拒绝写入。
+    // no-control-regex 这里是误报 —— 我们要的正是「匹配并删除」。
+    // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
     .replace(/^\.+/, '')
     .trim()

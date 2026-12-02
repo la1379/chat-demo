@@ -40,8 +40,12 @@ jobs:
       - name: Check types
         run: pnpm type
 
-      - name: Lint
+      # lint 不阻断部署。理由：这条线是「她能不能打开用」，不是代码洁癖，
+      # 而 oxlint 的规则会随版本漂移 —— 上游某天加一条规则就让她的工具停更，
+      # 那是不该付出的代价。本地提交前跑 `pnpm lint` 仍然应该保持 0 错误。
+      - name: Lint (non-blocking)
         run: pnpm lint
+        continue-on-error: true
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

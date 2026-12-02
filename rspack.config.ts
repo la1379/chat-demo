@@ -113,6 +113,9 @@ export default defineConfig(() => {
     ? createHash('sha256').update(password, 'utf8').digest('hex')
     : ''
   if (password) {
+    // 构建日志里确认口令确实注入了（只看哈希前缀，不泄露明文）。
+    // 这条输出对部署排错很关键：没注入时口令门不会启用，而界面上看不出来。
+    // eslint-disable-next-line no-console
     console.log(`访问口令已启用（哈希前 8 位：${accessPasswordHash.slice(0, 8)}…）`)
   }
   return createConfig({
