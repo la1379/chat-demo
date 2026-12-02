@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { isGateEnabled, tryPassGate } from '../../app/gate.js'
+import styles from './Gate.module.css'
 
-/** 口令输入界面：整页居中，不暴露任何应用内容 */
+/**
+ * 口令输入界面：整页居中，不暴露任何应用内容。
+ *
+ * 样式为什么走 CSS 文件：见 Gate.module.css 顶部说明。
+ * 第一版内联 style 用了两个不存在的 token，导致「进入」按钮黑底黑字看不见。
+ */
 export const Gate = ({ onPass }: { onPass: () => void }) => {
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
@@ -27,59 +33,26 @@ export const Gate = ({ onPass }: { onPass: () => void }) => {
   }
 
   return (
-    <div style={{ display: 'grid', minHeight: '100%', placeItems: 'center', padding: '24px' }}>
-      <form
-        onSubmit={submit}
-        style={{
-          width: 'min(360px, 100%)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-        }}
-      >
-        <h1 style={{ margin: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '20px' }}>
-          需要访问口令
-        </h1>
-        <p style={{ margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '14px' }}>
-          请输入口令后继续使用
-        </p>
+    <div className={styles.mask}>
+      <form className={styles.form} onSubmit={submit}>
+        <h1 className={styles.title}>大肥鱼办公助手</h1>
+        <p className={styles.hint}>需要访问口令，请输入后继续使用</p>
         <input
           type="password"
+          className={styles.input}
           value={value}
           onChange={(event) => setValue(event.target.value)}
+          placeholder="请输入口令"
           autoFocus
           autoComplete="current-password"
-          style={{
-            height: '40px',
-            padding: '0 12px',
-            border: '1px solid var(--dsw-alias-border-secondary)',
-            borderRadius: '8px',
-            background: 'var(--dsw-alias-bg-elevated)',
-            color: 'var(--dsw-alias-label-primary)',
-            font: 'inherit',
-            fontSize: '14px',
-          }}
+          aria-label="访问口令"
         />
         {error ? (
-          <p style={{ margin: 0, color: '#d93026', fontSize: '13px' }}>
+          <p className={styles.error} role="alert">
             {error}
           </p>
         ) : null}
-        <button
-          type="submit"
-          disabled={busy}
-          style={{
-            height: '40px',
-            border: 'none',
-            borderRadius: '8px',
-            background: 'var(--dsw-alias-label-primary)',
-            color: 'var(--dsw-alias-bg-elevated)',
-            font: 'inherit',
-            fontSize: '14px',
-            cursor: busy ? 'default' : 'pointer',
-            opacity: busy ? 0.6 : 1,
-          }}
-        >
+        <button type="submit" className={styles.submit} disabled={busy}>
           {busy ? '校验中…' : '进入'}
         </button>
       </form>

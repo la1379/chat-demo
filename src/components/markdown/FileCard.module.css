@@ -245,14 +245,14 @@
   gap: 4px;
   padding: 10px 14px;
   border-top: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-warning, #fff8e6);
+  background: var(--dsw-alias-bg-layer-3);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 20px;
 }
 
 .failure strong {
-  color: var(--dsw-alias-label-error, #b3261e);
+  color: var(--dsw-alias-state-error-primary);
   font-weight: 600;
 }
 
@@ -268,7 +268,7 @@
   flex-direction: column;
   gap: 16px;
   padding: 16px;
-  background: var(--dsw-alias-bg-secondary, #fafafa);
+  background: var(--dsw-alias-bg-layer-3);
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
@@ -327,5 +327,5 @@
 }
 
 .previewFailed strong {
-  color: var(--dsw-alias-label-error, #b3261e);
+  color: var(--dsw-alias-state-error-primary);
 }

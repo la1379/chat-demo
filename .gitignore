@@ -29,3 +29,4 @@ verify/dist-palette/
 verify/dist-spec/
 verify/dist-text/
 verify/text-work/
+verify/_*.py

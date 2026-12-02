@@ -1,0 +1,92 @@
+/*
+ * 口令门。
+ *
+ * 为什么单独写 CSS 文件而不是内联 style：
+ *   第一版是内联的，用了 --dsw-alias-bg-elevated 和 --dsw-alias-border-secondary
+ *   这两个 **theme.css 里根本不存在的 token**。CSS 变量未定义不会报错：
+ *   background 回落到 transparent、color 继承父级 → 白底上的按钮成了黑底黑字，
+ *   「进入」两个字直接看不见。独立文件 + 只用已验证存在的 token，才查得出来。
+ *
+ * 布局用 100dvh 而不是 100%：
+ *   100% 依赖父容器有确定高度，而 #root 没有，导致整页只有表单那点高度、
+ *   口令页贴在顶部。dvh 直接取视口，不依赖祖先。
+ */
+
+.mask {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  width: min(360px, 100%);
+}
+
+.title {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0 0 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+
+  &:focus {
+    border-color: var(--dsw-alias-brand-primary);
+    outline: none;
+  }
+}
+
+.error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary, #d93026);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.submit {
+  height: 42px;
+  border: none;
+  border-radius: 8px;
+  /* 这两个 token 在 theme.css 里都有定义，按钮才是「品牌底色 + 反白字」 */
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  &:not(:disabled):hover {
+    filter: brightness(1.06);
+  }
+}
